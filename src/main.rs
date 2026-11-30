@@ -28,7 +28,11 @@ fn import(db: &Path, source: &Path, times: &[String]) -> Result<Vec<i64>> {
             .entry(pts)
             .or_insert_with(|| dir.path().join(format!("{pts}.png")));
     }
-    media::decode(&source, timeline.video(), &frames, dir.path())?;
+    if frames.is_empty() {
+        frames = timeline.sample(&source, dir.path())?;
+    } else {
+        media::decode(&source, timeline.video(), &frames, dir.path())?;
+    }
     media::execute(
         Command::new(python)
             .args(["-I", "-c", include_str!("ocr_worker.py")])
@@ -41,13 +45,84 @@ fn import(db: &Path, source: &Path, times: &[String]) -> Result<Vec<i64>> {
 
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
-    let usage = "goodq import LIB VIDEO MS... | frames LIB | search LIB TEXT | open LIB FRAME_ID OUTPUT.png";
+    let usage = "goodq COMMAND LIBRARY [arguments]\n  ingest LIB FILE | promote LIB JOB | recordings LIB | timeline LIB JOB\n  find|similar|semantic|sounds|ask LIB QUERY | serve LIB [PORT]\n  correct LIB ID TEXT | reindex LIB | relink LIB JOB FILE | withdraw|export LIB JOB | backup LIB NEW_FOLDER | related LIB ID\n  person LIB NAME | people LIB | assign LIB FACE PERSON|unknown | appearances LIB PERSON | matches LIB FACE\n  import OCR.sqlite VIDEO [MS...] | frames OCR.sqlite | search OCR.sqlite TEXT | open OCR.sqlite FRAME_ID OUTPUT.png";
+    if args == ["--help"] || args == ["-h"] {
+        println!("{usage}");
+        return Ok(());
+    }
     let [action, library, rest @ ..] = args.as_slice() else {
         bail!(usage)
     };
     let db = Path::new(library);
+    if matches!(
+        action.as_str(),
+        "ingest"
+            | "promote"
+            | "find"
+            | "timeline"
+            | "recordings"
+            | "correct"
+            | "reindex"
+            | "relink"
+            | "similar"
+            | "sounds"
+            | "serve"
+            | "people"
+            | "person"
+            | "assign"
+            | "appearances"
+            | "matches"
+            | "export"
+            | "withdraw"
+            | "semantic"
+            | "ask"
+            | "backup"
+            | "related"
+    ) {
+        let dir = tempfile::tempdir()?;
+        for (name, data) in [
+            ("app.py", include_str!("app.py")),
+            ("catalog.py", include_str!("catalog.py")),
+            ("perception.py", include_str!("perception.py")),
+            ("reader.py", include_str!("reader.py")),
+            ("reader.html", include_str!("reader.html")),
+            ("inference.py", include_str!("inference.py")),
+            ("model-lock.json", include_str!("model-lock.json")),
+            ("staging.py", include_str!("staging.py")),
+            ("snapshot.py", include_str!("snapshot.py")),
+        ] {
+            fs::write(dir.path().join(name), data)?;
+        }
+        let exe = env::current_exe()?;
+        let base = exe.parent().context("missing application directory")?;
+        let runtime = base.join("runtime/python.exe");
+        let python = env::var_os("GOODQ_PYTHON").unwrap_or_else(|| {
+            if runtime.is_file() {
+                runtime.into_os_string()
+            } else {
+                "python".into()
+            }
+        });
+        let mut command = Command::new(python);
+        let ffmpeg = base.join("ffmpeg/bin");
+        if ffmpeg.is_dir() {
+            let inherited = env::var_os("PATH").unwrap_or_default();
+            command.env(
+                "PATH",
+                env::join_paths(std::iter::once(ffmpeg).chain(env::split_paths(&inherited)))?,
+            );
+        }
+        let status = command
+            .arg("-I")
+            .arg(dir.path().join("app.py"))
+            .arg(env::current_exe()?)
+            .args(&args)
+            .status()?;
+        ensure!(status.success(), "library command failed ({status})");
+        return Ok(());
+    }
     let value = match (action.as_str(), rest) {
-        ("import", [source, times @ ..]) if !times.is_empty() => {
+        ("import", [source, times @ ..]) => {
             serde_json::to_value(import(db, Path::new(source), times)?)?
         }
         ("frames", []) => serde_json::to_value(library::frames(&library::reader(db)?)?)?,

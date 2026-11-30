@@ -1,0 +1,51 @@
+"""Assemble a Windows reader and CLI from previously obtained local archives."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import zipfile
+
+
+def extract(path, destination, expected, skip_root=False):
+    with path.open("rb") as stream:
+        if hashlib.sha256(stream.read()).hexdigest() != expected:
+            raise ValueError(f"Archive digest mismatch for {path.name}")
+    with zipfile.ZipFile(path) as archive:
+        for member in archive.infolist():
+            parts = Path(member.filename).parts[int(skip_root):]
+            if not parts or member.is_dir():
+                continue
+            target = destination.joinpath(*parts).resolve()
+            if not target.is_relative_to(destination):
+                raise ValueError("Invalid archive member")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member) as src, target.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def build(args):
+    out = args.out.resolve()
+    if out.exists():
+        raise FileExistsError(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        folder = Path(tmp) / "GoodQ"
+        folder.mkdir()
+        for name in ("README.md", "QUALIFICATION.md", "LICENSE"):
+            shutil.copyfile(Path(__file__).resolve().parents[1] / name, folder / name)
+        shutil.copyfile(args.exe, folder / "goodq.exe")
+        extract(args.python_zip, folder / "runtime", "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d")
+        extract(args.ffmpeg_zip, folder / "ffmpeg", "8d252cb9d6fc0d206c7d02128d822a1b62007943f44d85e4f8a8d19b305465e9", True)
+        files = {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                 for p in sorted(folder.rglob("*")) if p.is_file()}
+        (folder / "SHA256.json").write_text(json.dumps(files, indent=2), encoding="utf-8")
+        folder.rename(out)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("exe", "python-zip", "ffmpeg-zip", "out"):
+        parser.add_argument("--" + arg, type=Path, required=True)
+    build(parser.parse_args())

@@ -1,0 +1,229 @@
+"""Prepare immutable per-source evidence and resume previously verified stages."""
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(4 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def atomic_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as f:
+        json.dump(value, f, ensure_ascii=False, allow_nan=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def execute(*args):
+    if args[0] in ("ffmpeg", "ffprobe"):
+        args = (args[0], "-protocol_whitelist", "file,pipe", *args[1:])
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE).stdout
+
+
+def inference(kind, source, output):
+    var = "GOODQ_ASR_PYTHON" if kind == "speech" else "GOODQ_VISION_PYTHON"
+    execute(os.environ[var], "-I", Path(__file__).with_name("inference.py"),
+            kind, source, output)
+
+
+def job_dir(root, key):
+    if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+        raise ValueError("invalid job id")
+    return root / "jobs" / key
+
+
+def checked_job(root, key):
+    folder = job_dir(root, key)
+    job = load(folder / "job.json")
+    if job["id"] != key or job["status"] != "staged":
+        raise ValueError("job has incomplete stages")
+    if job["policy"].get("version", 1) >= 2:
+        kind = job["source_type"]
+        expected = {"media"}
+        if kind == "document":
+            expected.add("document")
+        if kind in ("video", "audio"):
+            expected.add("speech")
+        if kind in ("video", "image"):
+            expected.update(("ocr", "vision"))
+        if kind == "video":
+            expected.add("scenes")
+        if job["policy"]["profile"] == "multimodal":
+            expected.add("text")
+            if kind in ("video", "image"):
+                expected.update(("perception", "caption"))
+            if kind in ("video", "audio"):
+                expected.update(("sound", "speakers"))
+        if set(job["stages"]) != expected:
+            raise ValueError("incomplete evidence manifest")
+    for name, stage in job["stages"].items():
+        filename = name + (".sqlite" if name == "ocr" else ".json")
+        if not name.isalpha() or stage["file"] != filename or digest(folder / filename) != stage["sha256"]:
+            raise ValueError("stored evidence checksum mismatch")
+    return folder, job
+
+
+def ingest(exe, root, source):
+    source = Path(source).resolve(strict=True)
+    sha = digest(source)
+    device = os.environ.get("GOODQ_DEVICE", "cpu")
+    app = digest(Path(exe))
+    profile = os.environ.get("GOODQ_PROFILE", "multimodal")
+    if profile not in ("core", "multimodal"):
+        raise ValueError("unknown processing profile")
+    policy = {"application": app, "device": device, "profile":profile,
+              "asr":os.environ.get("GOODQ_ASR_VARIANT","medium"),
+              "speech_gate":os.environ.get("GOODQ_SPEECH_GATE","vad"),"version": 2}
+    key = hashlib.sha256((sha + json.dumps(policy, sort_keys=True)).encode()).hexdigest()
+    folder = job_dir(root, key)
+    folder.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(folder / "writer.sqlite", timeout=1)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        state = folder / "job.json"
+        job = load(state) if state.exists() else {
+            "id": key, "source_sha": sha, "source": str(source), "policy": policy,
+            "run": str(uuid.uuid4()), "stages": {}}
+        if job.get("status") == "staged":
+            checked_job(root, key)
+            return {**job, "reused": True}
+        job.update(status="running", source=str(source))
+        job.pop("error", None)
+        atomic_json(state, job)
+
+        def stage(name, extension, build):
+            file = folder / f"{name}.{extension}"
+            prior = job["stages"].get(name)
+            if prior and file.is_file() and digest(file) == prior["sha256"]:
+                return
+            job["active"] = name
+            atomic_json(state, job)
+            print(f"{name}: processing", file=sys.stderr, flush=True)
+            start = time.monotonic()
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                dst = Path(tmp) / file.name
+                build(dst)
+                os.replace(dst, file)
+            job["stages"][name] = {"file": file.name, "sha256": digest(file),
+                                   "seconds": round(time.monotonic() - start, 3)}
+            atomic_json(state, job)
+
+        def probe(out):
+            with source.open("rb") as handle:
+                is_pdf=handle.read(5)==b"%PDF-"
+            if is_pdf:
+                atomic_json(out,{"type":"document","format":{"duration":0},"streams":[]})
+                return
+            meta = json.loads(execute("ffprobe","-v","error","-show_entries",
+                "format=format_name,start_time,duration:stream=index,codec_type,codec_name,time_base,start_time,duration,width,height",
+                "-of","json",source))
+            types={s["codec_type"] for s in meta["streams"]}
+            if not types.intersection({"video","audio"}):
+                raise ValueError("no supported media streams")
+            meta["type"]="audio" if "video" not in types else "video"
+            if meta["format"]["format_name"].endswith("_pipe") or meta["format"]["format_name"]=="image2":
+                meta["type"]="image"
+            meta["format"].setdefault("duration",0)
+            atomic_json(out, meta)
+
+        def audio_stage(out, kind):
+            meta = load(folder / "media.json")
+            audio = next((s for s in meta["streams"] if s["codec_type"] == "audio"), None)
+            if audio is None:
+                atomic_json(out, {"segments": [], "intervals":[], "status": "no_audio_stream"})
+                return
+            wav = out.parent / "audio.wav"
+            execute("ffmpeg","-v","error","-nostdin","-i",source,"-map",f"0:{audio['index']}",
+                    "-af","aresample="+("48000" if kind=="sound" else "16000")+":async=1","-ac","1","-c:a","pcm_s16le",wav)
+            if kind == "speakers":
+                model = Path(os.environ["GOODQ_DIAR_MODEL"]).resolve(strict=True)
+                if digest(model) != "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1":
+                    raise ValueError("unrecognized diarization model")
+                execute(os.environ["GOODQ_DIAR_BIN"], "diarize", wav, "--model", model,
+                        "--device", "cpu", "--format", "json", "-o", out)
+            else:
+                inference(kind, wav, out)
+            result = load(out)
+            result.pop("file", None)
+            result.update(stream=audio["index"], start=float(audio.get("start_time", 0)),
+                          status="observed" if kind=="sound" or result["segments"] else "no_recognized_speech")
+            atomic_json(out, result)
+
+        try:
+            stage("media","json",probe)
+            meta=load(folder/"media.json")
+            kind=meta["type"]
+            job["source_type"]=kind
+            visual=kind in ("video","image")
+            if kind=="document":
+                def document(out):
+                    binary=os.environ.get("GOODQ_PDFTOTEXT","pdftotext")
+                    text=execute(binary,"-enc","UTF-8","-layout",source,"-").decode("utf-8")
+                    pages=text.split("\f")
+                    if pages and not pages[-1].strip():
+                        pages.pop()
+                    atomic_json(out,{"pages":pages,"status":"text_extracted" if any(p.strip() for p in pages) else "no_text_layer"})
+                stage("document","json",document)
+            if kind in ("video","audio"):
+                stage("speech","json",lambda out: audio_stage(out,"speech"))
+            if visual:
+                stage("ocr","sqlite",lambda out: execute(exe,"import",out,source))
+                stage("vision","json",lambda out: inference("visual",folder/"ocr.sqlite",out))
+            if visual and profile == "multimodal":
+                stage("perception","json",lambda out: execute(os.environ["GOODQ_OCR_PYTHON"],"-I",
+                    Path(__file__).with_name("perception.py"),folder/"ocr.sqlite",out))
+                stage("caption","json",lambda out: inference("caption",folder/"ocr.sqlite",out))
+            if kind in ("video","audio") and profile=="multimodal":
+                stage("sound","json",lambda out: audio_stage(out,"sound"))
+                stage("speakers","json",lambda out: audio_stage(out,"speakers"))
+            if kind=="video":
+                def scenes(out):
+                    data=execute("ffmpeg","-v","error","-nostdin","-copyts","-i",source,"-map","0:v:0","-an",
+                        "-vf","scale=192:-2,scdet=threshold=10,metadata=mode=print:key=lavfi.scd.time:file=-","-f","null","-").decode()
+                    origin=float(meta["format"].get("start_time",0))
+                    duration=float(meta["format"]["duration"])
+                    cuts=[float(s.split("=")[1])-origin for s in data.splitlines() if s.startswith("lavfi.scd.time=")]
+                    edges=[0.0,*sorted(set(t for t in cuts if 0<t<duration)),duration]
+                    atomic_json(out,{"intervals":[{"start":a,"end":b} for a,b in zip(edges,edges[1:])],
+                                     "producer":"ffmpeg scdet","threshold":10})
+                stage("scenes","json",scenes)
+            if profile=="multimodal":
+                def text_index(out):
+                    from catalog import observations
+                    rows=[]
+                    for id_,_,_,_,_,text,_ in observations(folder,job):
+                        if text:
+                            rows.append({"id":id_,"text":text})
+                    inputs=out.parent/"inputs.json"
+                    atomic_json(inputs,rows)
+                    inference("text",inputs,out)
+                stage("text","json",text_index)
+            if digest(source) != sha:
+                job["stages"].clear()
+                raise ValueError("source changed during ingestion")
+            job.update(status="staged", active=None)
+            atomic_json(state, job)
+        except Exception as exc:
+            if not source.is_file() or digest(source) != sha:
+                job["stages"].clear()
+            job.update(status="failed", error=str(exc))
+            atomic_json(state, job)
+            raise
+        return {**job, "reused": False}

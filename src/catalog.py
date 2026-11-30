@@ -1,0 +1,329 @@
+"""Promoted evidence, owner corrections and retrieval across recordings."""
+from contextlib import closing
+from fractions import Fraction
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+
+from staging import checked_job, digest, inference, job_dir, load
+
+SCHEMA = """
+CREATE TABLE recordings(id TEXT PRIMARY KEY, sha TEXT UNIQUE, path TEXT, duration REAL, media TEXT);
+CREATE TABLE evidence(id TEXT PRIMARY KEY, recording TEXT REFERENCES recordings(id),
+    kind TEXT, start REAL, end REAL, original TEXT, detail TEXT);
+CREATE INDEX by_time ON evidence(recording,start);
+CREATE TABLE corrections(id TEXT PRIMARY KEY REFERENCES evidence(id), text TEXT);
+CREATE VIRTUAL TABLE words USING fts5(id UNINDEXED,text);
+CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE assignments(id TEXT PRIMARY KEY REFERENCES evidence(id), person INTEGER REFERENCES people(id));
+"""
+
+
+def connect(root, write=False):
+    path = root / "catalog.sqlite"
+    if write:
+        root.mkdir(parents=True, exist_ok=True)
+    uri = path.resolve().as_uri() + ("?mode=rwc" if write else "?mode=ro")
+    db = sqlite3.connect(uri, uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    try:
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+        app = db.execute("PRAGMA application_id").fetchone()[0]
+        if write and app == 0 and not db.execute("SELECT 1 FROM sqlite_master").fetchone():
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            db.execute("PRAGMA application_id=1196512050")
+        elif app != 1196512050:
+            raise ValueError("unrecognized library")
+        if write:
+            db.execute("CREATE TABLE IF NOT EXISTS withdrawn(recording TEXT PRIMARY KEY REFERENCES recordings(id))")
+        hidden=db.execute("SELECT 1 FROM sqlite_master WHERE name='withdrawn' AND type='table'").fetchone()
+        where=" WHERE id NOT IN (SELECT recording FROM withdrawn)" if hidden else ""
+        db.execute("CREATE TEMP VIEW published AS SELECT * FROM recordings"+where)
+        return db
+    except Exception:
+        db.close()
+        raise
+
+
+def observations(folder, job):
+    meta = load(folder / "media.json")
+    origin = float(meta["format"].get("start_time", 0))
+    total = float(meta["format"]["duration"])
+    def record(kind, idx, start, end, text, detail):
+        return (f"{job['id']}:{kind}:{idx}",job["id"],kind,start,end,text,json.dumps(detail))
+    if "scenes" in job["stages"]:
+        for i,scene in enumerate(load(folder/"scenes.json")["intervals"]):
+            yield record("scene",i,scene["start"],scene["end"],"",{"basis":"visual cut"})
+    if "document" in job["stages"]:
+        for i,page in enumerate(load(folder/"document.json")["pages"],1):
+            yield record("page",i,0,0,page.strip(),{"page":i})
+    turns = []
+    if "speakers" in job["stages"]:
+        speakers = load(folder / "speakers.json")
+        for i, segment in enumerate(speakers["segments"]):
+            offset = speakers["start"] - origin
+            a, b = segment["start"] + offset, segment["end"] + offset
+            label = f"Speaker {segment['speaker']}"
+            turns.append((a, b, label))
+            yield record("speaker_turn", i, a, b, label, {"scope":"recording", "stream":speakers["stream"]})
+    speech = load(folder / "speech.json") if "speech" in job["stages"] else {"segments":[]}
+    for i, seg in enumerate(speech["segments"]):
+        delta = speech["start"] - origin
+        yield record("speech",i,delta+seg["start"],delta+seg["end"],seg["text"],
+                     {**seg, "stream":speech["stream"],"clock_offset":delta,
+                      "overlapping_speakers":sorted({label for a,b,label in turns
+                          if a < delta+seg["end"] and b > delta+seg["start"]})})
+    if "sound" in job["stages"]:
+        sound=load(folder/"sound.json")
+        for i,item in enumerate(sound["intervals"]):
+            delta=sound["start"]-origin
+            yield record("sound",i,item["start"]+delta,item["end"]+delta,"",{"rms":item["rms"]})
+    if "ocr" not in job["stages"]:
+        return
+    with closing(sqlite3.connect((folder/"ocr.sqlite").as_uri()+"?mode=ro",uri=True)) as db:
+        times = {}
+        for id_, pts, clock, stream in db.execute("SELECT id,pts,time_base,stream FROM frames ORDER BY pts"):
+            t = float(pts*Fraction(clock)) - origin
+            times[id_] = t
+            yield record("frame",id_,t,t,"",{"frame_id":id_,"pts":pts,"time_base":clock,"stream":stream})
+        for row, text, id_, box, score in db.execute("SELECT rowid,text,frame_id,bbox,score FROM regions"):
+            yield record("ocr",row,times[id_],times[id_],text,
+                         {"frame_id":id_,"bbox":json.loads(box),"score":score})
+        if "perception" in job["stages"]:
+            for i, item in enumerate(load(folder/"perception.json")["observations"]):
+                kind = item["kind"]
+                yield record(kind,i,times[item["frame_id"]],times[item["frame_id"]],item["text"],item)
+        if "caption" in job["stages"]:
+            for item in load(folder/"caption.json")["observations"]:
+                idx=item["frame_id"]
+                yield record("caption",idx,times[idx],times[idx],item["text"],{"frame_id":idx})
+
+
+def promote(root, key):
+    folder, job = checked_job(root, key)
+    meta = load(folder/"media.json")
+    with closing(connect(root, True)) as db, db:
+        if db.execute("SELECT 1 FROM recordings WHERE id=?", (key,)).fetchone():
+            restored=db.execute("DELETE FROM withdrawn WHERE recording=?",(key,)).rowcount
+            return {"id":key,"already_promoted":not restored,"restored":bool(restored)}
+        db.execute("INSERT INTO recordings VALUES(?,?,?,?,?)",
+                   (key,job["source_sha"],job["source"],float(meta["format"]["duration"]),json.dumps(meta)))
+        db.executemany("INSERT INTO evidence VALUES(?,?,?,?,?,?,?)", observations(folder, job))
+        db.execute("INSERT INTO words SELECT id,original FROM evidence WHERE recording=? AND original<>''",(key,))
+        n = db.execute("SELECT count(*) FROM evidence WHERE recording=?", (key,)).fetchone()[0]
+    return {"id":key,"evidence":n}
+
+
+SELECT = """SELECT e.id,e.recording,e.kind,e.start,e.end,e.original,
+    coalesce(c.text,e.original) AS text,c.id IS NOT NULL AS reviewed,e.detail
+    FROM evidence e JOIN published p ON p.id=e.recording LEFT JOIN corrections c ON c.id=e.id """
+
+
+def unpack(row):
+    result = dict(row)
+    result["detail"] = json.loads(result["detail"])
+    result["reviewed"] = bool(result["reviewed"])
+    return result
+
+
+def find(root, query):
+    if not query.strip():
+        raise ValueError("empty query")
+    if not (root/"catalog.sqlite").exists():
+        return []
+    with closing(connect(root)) as db:
+        phrase = '"' + query.replace('"','""') + '"'
+        return [unpack(r) for r in db.execute(SELECT +
+            " JOIN words w ON w.id=e.id WHERE words MATCH ? ORDER BY rank,e.start,e.id LIMIT 100",(phrase,))]
+
+
+def recordings(root):
+    with closing(connect(root)) as db:
+        return [dict(r) for r in db.execute("SELECT id,sha,path,duration,coalesce(json_extract(media,'$.type'),'video') AS type FROM published ORDER BY path")]
+
+
+def timeline(root, key):
+    with closing(connect(root)) as db:
+        if not db.execute("SELECT 1 FROM published WHERE id=?",(key,)).fetchone():
+            raise ValueError("unknown recording")
+        return [unpack(r) for r in db.execute(SELECT+" WHERE e.recording=? ORDER BY e.start,e.kind,e.id",(key,))]
+
+
+def correct(root, id_, text):
+    with closing(connect(root,True)) as db, db:
+        row = db.execute("SELECT kind FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=?",(id_,)).fetchone()
+        if not row or row[0] not in ("speech","ocr","caption","object"):
+            raise ValueError("unknown or ineligible text observation")
+        db.execute("INSERT INTO corrections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text",(id_,text))
+        db.execute("DELETE FROM words WHERE id=?",(id_,))
+        if text.strip():
+            db.execute("INSERT INTO words VALUES(?,?)",(id_,text))
+    return {"id":id_,"reviewed":True}
+
+
+def reindex(root):
+    with closing(connect(root,True)) as db, db:
+        db.execute("DELETE FROM words")
+        db.execute("""INSERT INTO words SELECT e.id,coalesce(c.text,e.original) FROM evidence e
+            LEFT JOIN corrections c ON c.id=e.id WHERE coalesce(c.text,e.original)<>''""")
+        return {"indexed":db.execute("SELECT count(*) FROM words").fetchone()[0]}
+
+
+def relink(root,key,path):
+    path = Path(path).resolve(strict=True)
+    with closing(connect(root,True)) as db, db:
+        row = db.execute("SELECT sha FROM recordings WHERE id=?",(key,)).fetchone()
+        if not row or digest(path) != row[0]:
+            raise ValueError("source hash mismatch")
+        db.execute("UPDATE recordings SET path=? WHERE id=?",(str(path),key))
+    return {"id":key,"path":str(path)}
+
+
+def similar(root, query, sound=False):
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp)/"query.json"
+        inference("sound-query" if sound else "query",query,output)
+        vector = load(output)
+    results = []
+    for item in recordings(root):
+        folder = job_dir(root,item["id"])
+        asset = folder/("sound.json" if sound else "vision.json")
+        if not asset.exists():
+            continue
+        data = load(asset)
+        for i,frame in enumerate(data["intervals" if sound else "frames"]):
+            score = sum(a*b for a,b in zip(vector,frame["vector"],strict=True))
+            suffix = f"sound:{i}" if sound else f"frame:{frame['frame_id']}"
+            results.append((score,f"{item['id']}:{suffix}"))
+    with closing(connect(root)) as db:
+        return [{"score":score,**unpack(db.execute(SELECT+" WHERE e.id=?",(id_,)).fetchone())}
+                for score,id_ in sorted(results,reverse=True)[:20]]
+
+
+def person(root,name):
+    if not name.strip():
+        raise ValueError("a reviewed name is required")
+    with closing(connect(root,True)) as db, db:
+        key=db.execute("INSERT INTO people(name) VALUES(?)",(name.strip(),)).lastrowid
+    return {"person_id":key,"name":name.strip()}
+
+
+def people(root):
+    with closing(connect(root)) as db:
+        return [dict(r) for r in db.execute("""SELECT p.id,p.name,count(a.id) AS appearances
+            FROM people p LEFT JOIN (SELECT assignments.* FROM assignments JOIN evidence USING(id)
+            JOIN published ON published.id=evidence.recording) a ON a.person=p.id GROUP BY p.id ORDER BY p.name,p.id""")]
+
+
+def assign(root,evidence,person_id):
+    with closing(connect(root,True)) as db, db:
+        row=db.execute("SELECT kind FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=?",(evidence,)).fetchone()
+        if not row or row[0]!="face":
+            raise ValueError("assignment requires a face observation")
+        if person_id=="unknown":
+            db.execute("DELETE FROM assignments WHERE id=?",(evidence,))
+        else:
+            db.execute("INSERT INTO assignments VALUES(?,?) ON CONFLICT(id) DO UPDATE SET person=excluded.person",
+                       (evidence,int(person_id)))
+    return {"id":evidence,"person":person_id}
+
+
+def appearances(root,person_id):
+    with closing(connect(root)) as db:
+        return [unpack(r) for r in db.execute(SELECT+
+            " JOIN assignments a ON a.id=e.id WHERE a.person=? ORDER BY e.recording,e.start",(int(person_id),))]
+
+
+def matches(root,id_):
+    with closing(connect(root)) as db:
+        source=db.execute("SELECT detail FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=? AND kind='face'",(id_,)).fetchone()
+        if not source:
+            raise ValueError("unknown face")
+        reference=json.loads(source[0])["vector"]
+        ranked=[]
+        for row in db.execute(SELECT+" WHERE e.kind='face' AND e.id<>?",(id_,)):
+            item=unpack(row)
+            vector=item["detail"].pop("vector")
+            score=sum(a*b for a,b in zip(reference,vector,strict=True))
+            ranked.append({"similarity":score,**item})
+        return sorted(ranked,key=lambda r:-r["similarity"])[:20]
+
+
+def export(root,key):
+    with closing(connect(root)) as db:
+        row=db.execute("SELECT id,sha,duration,media FROM published WHERE id=?",(key,)).fetchone()
+        if not row:
+            raise ValueError("unknown recording")
+        labels=[dict(r) for r in db.execute("""SELECT a.id AS evidence,p.id AS person,p.name
+            FROM assignments a JOIN people p ON p.id=a.person JOIN evidence e ON e.id=a.id
+            WHERE e.recording=?""",(key,))]
+    return {"schema":1,"recording":dict(row),"timeline":timeline(root,key),"reviewed_people":labels}
+
+
+def withdraw(root,key):
+    """Hide one publication atomically, retaining its evidence and owner corrections."""
+    with closing(connect(root,True)) as db, db:
+        if not db.execute("SELECT 1 FROM recordings WHERE id=?",(key,)).fetchone():
+            raise ValueError("unknown recording")
+        db.execute("INSERT OR IGNORE INTO withdrawn VALUES(?)",(key,))
+    return {"withdrawn":key}
+
+
+def semantic(root,query):
+    if not query.strip():
+        raise ValueError("empty query")
+    index=[]
+    changes=[{"id":None,"text":query}]
+    with closing(connect(root)) as db:
+        for r in db.execute("SELECT id FROM published"):
+            asset=job_dir(root,r[0])/"text.json"
+            if not asset.exists():
+                continue
+            edits=dict(db.execute("""SELECT c.id,c.text FROM corrections c JOIN evidence e ON e.id=c.id
+                                    WHERE e.recording=?""",(r[0],)))
+            for item in load(asset)["items"]:
+                if item["id"] not in edits:
+                    index.append(item)
+            changes.extend({"id":key,"text":text} for key,text in edits.items() if text.strip())
+        with tempfile.TemporaryDirectory() as tmp:
+            inp,out=Path(tmp)/"input.json",Path(tmp)/"out.json"
+            inp.write_text(json.dumps(changes),encoding="utf-8")
+            inference("text",inp,out)
+            query_item,*updated=load(out)["items"]
+        q=query_item["vector"]
+        ranked=sorted(((sum(a*b for a,b in zip(q,item["vector"],strict=True)),item["id"])
+                       for item in index+updated),reverse=True)
+        return [{"score":score,**unpack(db.execute(SELECT+" WHERE e.id=?",(key,)).fetchone())}
+                for score,key in ranked[:20]]
+
+
+def ask(root,query):
+    hits=find(root,query)
+    if not hits:
+        hits=[r for r in semantic(root,query) if r["score"]>=0.5]
+    return {"status":"evidence_found" if hits else "insufficient_evidence",
+            "citations":[{k:r[k] for k in ("id","recording","kind","start","end","text","reviewed")}
+                         for r in hits[:5]]}
+
+
+def related(root, evidence_id):
+    """Return the visual scene(s) covering an observation and their cited evidence."""
+    with closing(connect(root)) as db:
+        row = db.execute(SELECT+" WHERE e.id=?", (evidence_id,)).fetchone()
+        if row is None:
+            raise ValueError("unknown observation")
+        scenes = db.execute(SELECT + """ WHERE e.recording=? AND e.kind='scene'
+            AND e.end>? AND (e.start<? OR e.start=?) ORDER BY e.start""",
+            (row["recording"],row["start"],row["end"],row["start"])).fetchall()
+        groups = []
+        for scene in scenes:
+            rows = db.execute(SELECT + """ WHERE e.recording=? AND e.kind<>'scene'
+                AND e.start<? AND (e.end>? OR e.start=?) ORDER BY e.start,e.kind,e.id""",
+                (row["recording"],scene["end"],scene["start"],scene["start"]))
+            groups.append({"scene":scene["id"],"observations":[r["id"] for r in rows]})
+        return {"observation":evidence_id,"scenes":groups}

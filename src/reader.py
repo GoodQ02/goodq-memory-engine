@@ -1,0 +1,120 @@
+"""Read-only loopback reader. Only promoted recording IDs can open media."""
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import sqlite3
+import threading
+from urllib.parse import urlsplit,parse_qs
+import catalog
+from staging import job_dir
+
+
+def serve(root, port="0"):
+    cache = {}
+    guard = threading.Lock()
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+
+        def send(self, content, mime, code=200):
+            self.send_response(code)
+            self.send_header("Content-Type",mime)
+            self.send_header("Content-Length",str(len(content)))
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("Cache-Control","no-store")
+            self.end_headers()
+            self.wfile.write(content)
+
+        def do_GET(self):
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                self.send_error(403)
+                return
+            path, params = urlsplit(self.path).path, parse_qs(urlsplit(self.path).query)
+            try:
+                if path=="/":
+                    return self.send(Path(__file__).with_name("reader.html").read_bytes(),"text/html; charset=utf-8")
+                if path=="/recordings":
+                    value=[{"id":r["id"],"name":Path(r["path"]).name,"duration":r["duration"],"type":r["type"]} for r in catalog.recordings(root)]
+                elif path=="/find":
+                    value=catalog.find(root,params["q"][0])
+                elif path=="/timeline":
+                    value=catalog.timeline(root,params["id"][0])
+                elif path=="/source":
+                    return self.source(params["id"][0])
+                elif path=="/frame":
+                    key, idx = params["id"][0], int(params["frame"][0])
+                    with closing(catalog.connect(root)) as catalog_db:
+                        if not catalog_db.execute("SELECT 1 FROM published WHERE id=?",(key,)).fetchone():
+                            raise ValueError("unknown recording")
+                    uri = (job_dir(root,key)/"ocr.sqlite").as_uri()+"?mode=ro"
+                    with closing(sqlite3.connect(uri,uri=True)) as db:
+                        blob, sha = db.execute("SELECT png,png_sha FROM frames WHERE id=?",(idx,)).fetchone()
+                    if hashlib.sha256(blob).hexdigest()!=sha:
+                        raise ValueError("frame checksum mismatch")
+                    return self.send(blob,"image/png")
+                else:
+                    return self.send_error(404)
+                self.send(json.dumps(value).encode(),"application/json")
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                pass
+            except (KeyError,ValueError,TypeError,FileNotFoundError,sqlite3.Error):
+                self.send_error(404,"Evidence unavailable")
+
+        def source(self,key):
+            with closing(catalog.connect(root)) as db:
+                row=db.execute("SELECT path,sha FROM published WHERE id=?",(key,)).fetchone()
+            if row is None:
+                raise ValueError("unknown recording")
+            path=Path(row["path"])
+            with path.open("rb") as f:
+                stat=os.fstat(f.fileno())
+                signature=(row["sha"],str(path),stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns)
+                with guard:
+                    if cache.get(key)!=signature:
+                        h=hashlib.sha256()
+                        for block in iter(lambda:f.read(4<<20),b""):
+                            h.update(block)
+                        if h.hexdigest()!=row["sha"]:
+                            raise ValueError("source verification failed")
+                        cache[key]=signature
+                size=stat.st_size
+                start,end=0,size-1
+                header=self.headers.get("Range")
+                if header:
+                    match=re.fullmatch(r"bytes=(\d*)-(\d*)",header)
+                    if not match or not any(match.groups()):
+                        return self.send_error(416)
+                    a,b=match.groups()
+                    if a:
+                        start=int(a)
+                        if b:
+                            end=min(end,int(b))
+                    else:
+                        start=max(0,size-int(b))
+                    if start>end:
+                        return self.send_error(416)
+                self.send_response(206 if header else 200)
+                self.send_header("Content-Type",mimetypes.guess_type(str(path))[0] or "application/octet-stream")
+                self.send_header("Accept-Ranges","bytes")
+                if header:
+                    self.send_header("Content-Range",f"bytes {start}-{end}/{size}")
+                self.send_header("Content-Length",str(end-start+1))
+                self.end_headers()
+                f.seek(start)
+                remaining=end-start+1
+                while remaining:
+                    data=f.read(min(remaining,256<<10))
+                    if not data:
+                        return
+                    self.wfile.write(data)
+                    remaining-=len(data)
+
+    with ThreadingHTTPServer(("127.0.0.1",int(port)),Handler) as server:
+        print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/"}),flush=True)
+        server.serve_forever()

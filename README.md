@@ -1,43 +1,61 @@
-# GoodQ public rebuild
+# GoodQ
 
-GoodQ aims to turn a local recording into a searchable timeline. A result should open the image or audio that supports it. Someone using the library should be able to correct a transcript, leave a person unidentified, and find the same evidence after reopening or moving the library.
+GoodQ turns local recordings into a searchable evidence library. Each hit retains its recording, position, producer output and review state. The Windows CLI uses Rust for frame selection, decoding orchestration and the standalone OCR database. The multimodal pipeline uses local inference workers and SQLite. The reader plays the source recording and can display the lossless frame used for an observation.
 
-The first implemented feature is a Rust CLI for targeted video OCR. It runs locally on CPU with pinned PP-OCRv6 medium models. The broader design targets a Windows desktop with a 16 GiB NVIDIA GPU and 64 GiB of system memory.
-
-## First working feature
-
-Build with `cargo build --locked` (Windows MSVC tested). For an offline build, populate the Cargo cache first and add `--offline`. Put FFmpeg and FFprobe on PATH. For import, set `GOODQ_OCR_PYTHON` to a local Python interpreter with PaddleOCR 3.7.0, PaddleX 3.7.2 and ONNX Runtime 1.23.2. Set `GOODQ_OCR_DET` and `GOODQ_OCR_REC` to the respective PP-OCRv6 medium ONNX model directories containing inference.onnx, inference.yml and inference.json. Import verifies the pinned files and reuses one OCR worker across all selected frames.
-
-Pass the library path, source video and desired times in milliseconds from the first displayed picture. This example indexes two frames. The search returns a frame ID, raw OCR text, bounding box in source pixels and recognizer score. Use the returned frame ID with `open` to save a verified PNG to a new path.
+## Open a library
 
 ```powershell
-$goodq = ".\target\debug\goodq.exe"
-& $goodq import example.sqlite input.mp4 0 850
-& $goodq frames example.sqlite
-& $goodq search example.sqlite "ORBIT"
-& $goodq open example.sqlite 2 opened-frame.png
+$job = .\goodq.exe ingest .\library .\recording.mp4 | ConvertFrom-Json
+.\goodq.exe promote .\library $job.id
+.\goodq.exe find .\library "garden"
+.\goodq.exe serve .\library
 ```
 
-The standalone SQLite library holds the lossless frames, source identity, selected stream, presentation timestamps, model revisions and unreviewed OCR regions. Search uses FTS5 literal phrase matching. Every read command opens the library read-only and runs without OCR dependencies. Import commits all selected frames together.
+Open the printed loopback address. Ingest writes checksummed artifacts under a content- and configuration-specific job ID. A retry resumes completed stages. Promotion makes the timeline visible. Keep the original media available for playback. Saved OCR frames and evidence remain readable independently.
 
-Run `python tests/generated_ocr.py --cli ./target/debug/goodq.exe` with the import environment configured to exercise a shareable clip containing a blank opening, a late overlay and a longer audio tail. The test creates fresh media, compares the opened pixels against a separate sequential decode by frame number, then closes and reopens the library and repeats. For a private reference recording, use `python tests/ocr_slice.py --help` for the explicit fixture, timestamp and expected result arguments.
-
-## Proposed implementation
-
-| Responsibility | First implementation to evaluate |
+| Task | Command following `goodq.exe` |
 | --- | --- |
-| Media and jobs | A Rust application identifies streams, preserves their time bases, schedules bounded decode and inference work, and resumes by source, inputs, settings and producer revision. Use the existing FFmpeg decoder. |
-| Evidence and review | SQLite transactions bind observation IDs, absolute intervals, artifact hashes, promotion decisions and owner corrections. Publish verified artifact files before committing their references. Staged output stays out of ordinary library search until promotion. |
-| Search | Start with FTS5 and exhaustive vector comparison. Measure retrieval quality and latency before adding an approximate index. Keep exact OCR, speech and similarity matches distinguishable in the reader. |
-| Perception | Reuse an offline OCR reader and speech recognizer first. Preserve stereo source audio, anonymous turns, confidence semantics, frame regions and failure reasons. Process continuous speech independently of visual cuts. |
-| Resource use | Give one scheduler ownership of the GPU. Reuse loaded models within bounded batches and retain cancellation, progress and retry at observation or interval granularity. Measure load time, inference, transfers and end-to-end wall time. |
-| Reader | Use one library with source-scoped navigation, keyboard-operable playback, timed evidence, and durable corrections. Verify a displayed frame and its source identity after seeking or switching recordings. |
+| Inspect a recording | `recordings LIB`, `timeline LIB JOB`, `related LIB EVIDENCE` |
+| Search text, images or sound | `find LIB PHRASE`, `semantic LIB QUERY`, `similar LIB QUERY`, `sounds LIB QUERY` |
+| Retrieve cited passages | `ask LIB QUERY` |
+| Review text | `correct LIB EVIDENCE "reviewed text"`, `reindex LIB` |
+| Review face candidates | `matches LIB FACE`, `person LIB NAME`, `assign LIB FACE PERSON_ID`, `assign LIB FACE unknown` |
+| Reopen reviewed identities | `people LIB`, `appearances LIB PERSON_ID` |
+| Move source media | `relink LIB JOB NEW_SOURCE_PATH` verifies the content hash |
+| Export or back up | `export LIB JOB` writes JSON to stdout. `backup LIB NEW_DIRECTORY` creates a directly usable library with all promoted and withdrawn evidence and owner edits. Copy source recordings separately. |
+| Withdraw a recording | `withdraw LIB JOB` hides it from search and playback. Promoting the job again restores visibility. |
 
-## Experiments and acceptance
+For an exact-frame OCR library, pass times in milliseconds from the first displayed picture. `import example.sqlite input.mp4 0 850`, `search example.sqlite ORBIT` and `open example.sqlite FRAME_ID output.png` use the standalone SQLite file. `frames example.sqlite` reports stream, presentation timestamp, time base and hashes. A full video ingest samples visual changes and adds a frame at intervals of about five seconds. Use exact-frame import to inspect shorter events between samples.
 
-1. Compare decoded beginning, late interval and stream tails against independent media probes. Reopening an identical source must preserve its identity. Relocation must resolve by verified content. [FFprobe](https://ffmpeg.org/ffprobe.html)
-2. Qualify OCR using text, genuine short words and no-text controls through search and playback. Compare changes in model or execution backend separately. [PaddleOCR](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv6/PP-OCRv6.html)
-3. Compare speech coverage and absolute timestamps on dialogue, clipped phrases, music and speaker overlap. Measure voice attribution separately. A native Windows speech worker is a candidate for simplifying deployment. [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-4. Compare a shared multimodal embedding space against specialist retrieval for text, images, movement and sound. Store intervals and modality so the reader can explain what matched. Require held-out retrieval measurements before retiring any representation. [EmbeddingGemma 2 model card](https://huggingface.co/google/embeddinggemma-2) · [SQLite Vec1](https://www.sqlite.org/vec1doc.html)
-5. Add boxes, tracks, candidate face and voice matches, events, relationships and evidence-linked answers. Test recurring identities across two recordings with reviewed matches and look-alikes. Preserve conflicting observations and allow an answer to abstain.
-6. Exercise interrupted writes, retry, duplicate import, index rebuild, correction persistence, export, and exact derivative removal. Measure cold and warm runs against equal output coverage. Qualify clean offline installation, operation and restore with the exact distributable payload. Standalone audio, image and document intake and existing-library compatibility require their own acceptance evidence.
+## Runtime and models
+
+Build with `cargo build --release --locked --offline` from a populated Cargo cache. Development requires FFmpeg, FFprobe and Python 3.10 or newer with SQLite FTS5. The Windows bundle builder takes existing archives and writes to a new directory. It packages the reader runtime and FFmpeg, preserving their license files. Inference workers and model weights are supplied separately. The project license applies to the GoodQ code.
+
+```powershell
+python scripts/build_bundle.py --exe target/release/goodq.exe --python-zip python-3.10-embed-amd64.zip --ffmpeg-zip ffmpeg-n8.1.2-34-g9b6c8969e0-win64-lgpl-shared-8.1.zip --out GoodQ
+```
+
+Set the following variables in the calling process. Model variables refer to unpacked local directories except for the diarization GGUF. GoodQ verifies pinned model files before inference. The tested GPU configuration uses a 16 GiB NVIDIA card and 64 GiB system memory.
+
+| Variable | Value |
+| --- | --- |
+| `GOODQ_PYTHON` | Optional override for the bundled library interpreter |
+| `GOODQ_DEVICE` | `cpu` (default) or `cuda` for Torch and CTranslate2. OCR, box detection and diarization run on CPU. |
+| `GOODQ_OCR_PYTHON`, `GOODQ_OCR_DET`, `GOODQ_OCR_REC` | PaddleOCR 3.7.0, PaddleX 3.7.2 and ONNX Runtime 1.23.2 with OpenCV. Use the PP-OCRv6 medium detector and recognizer ONNX directories. |
+| `GOODQ_ASR_PYTHON`, `GOODQ_ASR_MODEL` | faster-whisper 1.2.1 and CTranslate2 4.8.1. Default weights are Systran faster-whisper-medium. CUDA requires compatible cuBLAS and cuDNN DLLs. |
+| `GOODQ_VISION_PYTHON` | Tested with PyTorch 2.5.1 and Transformers 4.43.3 |
+| `GOODQ_CLIP_MODEL`, `GOODQ_CAPTION_MODEL` | LAION CLIP ViT-L/14 DataComp.XL and Salesforce BLIP image-captioning-base |
+| `GOODQ_SOUND_MODEL`, `GOODQ_TEXT_MODEL` | LAION CLAP HTSAT unfused and sentence-transformers all-MiniLM-L6-v2 |
+| `GOODQ_OBJECT_MODEL`, `GOODQ_FACE_MODEL`, `GOODQ_FACE_EMBED` | OpenCV Zoo YOLOX, YuNet and SFace ONNX directories |
+| `GOODQ_DIAR_BIN`, `GOODQ_DIAR_MODEL` | NeMo-Speech.cpp 0.3.0 executable and pinned Nemotron-3-Diarization Q8_0 GGUF |
+| `GOODQ_PDFTOTEXT` | Installed Poppler pdftotext executable for text-layer PDFs |
+| `GOODQ_PROFILE` | `multimodal` (default), or `core` for speech, OCR, image embeddings and video scene intervals |
+| `GOODQ_ASR_VARIANT`, `GOODQ_SPEECH_GATE` | Defaults are `medium` and `vad`. Experiments support `large_v3` with matching weights and `continuous` transcription. |
+
+Standalone audio uses speech, anonymous local speaker turns and sound windows. Images use the visual pipeline. PDF page evidence comes from the embedded text layer. Named identity is an explicit assignment. Speaker numbers belong to one recording. Scene membership records temporal overlap. Model captions and candidate similarities remain separately identifiable.
+
+## Verification
+
+Run `cargo test --locked --offline`, then `python tests/generated_ocr.py --cli target/release/goodq.exe` and `python tests/test_library.py target/release/goodq.exe` with the workers configured. The fixture generator uses an FFmpeg build with Flite, drawtext and libx264. The tests create an original movie, exercise a failed stage and retry, compare exact decoded pixels, reopen, correct, withdraw, restore and back up the library. See [public fixture results](QUALIFICATION.md) for measurements on independent recordings.
+
+This branch is a release candidate in development. Earlier GoodQ production stores use a different schema. Keep a separate library for the rebuild.

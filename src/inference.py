@@ -1,0 +1,162 @@
+"""Local model processes used by the staged recording importer and visual search."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+
+
+def offline(event, args):
+    if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto"}:
+        raise RuntimeError("network disabled for local inference")
+
+
+sys.addaudithook(offline)
+os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+LOCK = json.loads(Path(__file__).with_name("model-lock.json").read_text(encoding="utf-8"))
+DEVICE = os.environ.get("GOODQ_DEVICE", "cpu")
+if DEVICE not in ("cpu", "cuda"):
+    raise ValueError("GOODQ_DEVICE must be cpu or cuda")
+
+
+def model(key, variable):
+    directory = Path(os.environ[variable]).resolve(strict=True)
+    for name, expected in LOCK[key]["files"].items():
+        h = hashlib.sha256()
+        with (directory / name).open("rb") as data:
+            for block in iter(lambda: data.read(4 << 20), b""):
+                h.update(block)
+        if h.hexdigest() != expected:
+            raise ValueError(f"model fingerprint mismatch: {key}/{name}")
+    return directory
+
+
+def speech(path):
+    import faster_whisper
+    import ctranslate2
+    key = "faster_whisper_" + os.environ.get("GOODQ_ASR_VARIANT","medium")
+    if key not in ("faster_whisper_medium","faster_whisper_large_v3"):
+        raise ValueError("unsupported ASR variant")
+    root = model(key, "GOODQ_ASR_MODEL")
+    compute = "int8_float16" if DEVICE == "cuda" else "int8"
+    engine = faster_whisper.WhisperModel(str(root), device=DEVICE, compute_type=compute,
+                                         cpu_threads=6, local_files_only=True)
+    gate=os.environ.get("GOODQ_SPEECH_GATE","vad")
+    if gate not in ("vad","continuous"):
+        raise ValueError("unknown speech gate")
+    segments, info = engine.transcribe(str(path), beam_size=5, vad_filter=gate=="vad", word_timestamps=True)
+    turns = [{"start": s.start, "end": s.end, "text": s.text.strip(),
+              "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob,
+              "words": [{"start": w.start, "end": w.end, "word": w.word, "probability": w.probability}
+                        for w in s.words or []]} for s in segments if s.text.strip()]
+    return {"segments": turns, "language": info.language, "device": DEVICE, "compute": compute,"gate":gate,
+            "revision": LOCK[key]["revision"],
+            "runtime": [faster_whisper.__version__, ctranslate2.__version__]}
+
+
+def visual(path, query=False):
+    import io
+    from PIL import Image
+    import torch
+    import transformers
+    from transformers import CLIPModel, CLIPProcessor
+    torch.set_num_threads(4)
+    directory = model("clip_vit", "GOODQ_CLIP_MODEL")
+    processor = CLIPProcessor.from_pretrained(directory, local_files_only=True)
+    net = CLIPModel.from_pretrained(directory, local_files_only=True, use_safetensors=False).eval().to(DEVICE)
+    def encode(**kwargs):
+        batch = processor(return_tensors="pt", **kwargs).to(DEVICE)
+        method = net.get_text_features if query else net.get_image_features
+        with torch.inference_mode():
+            return torch.nn.functional.normalize(method(**batch).float(), dim=-1).cpu().tolist()
+    if query:
+        return encode(text=[str(path)], truncation=True)[0]
+    rows = []
+    with sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True) as db:
+        cursor = db.execute("SELECT id,png FROM frames ORDER BY id")
+        while batch := cursor.fetchmany(4):
+            features = encode(images=[Image.open(io.BytesIO(png)).convert("RGB") for _, png in batch])
+            rows.extend({"frame_id": i, "vector": v} for (i, _), v in zip(batch, features, strict=True))
+    return {"frames": rows, "revision": LOCK["clip_vit"]["revision"], "device": DEVICE,
+            "runtime": [torch.__version__, transformers.__version__]}
+
+
+def captions(path):
+    import io
+    from PIL import Image
+    import torch
+    from transformers import BlipProcessor, BlipForConditionalGeneration
+    torch.set_num_threads(4)
+    root = model("blip_caption","GOODQ_CAPTION_MODEL")
+    processor = BlipProcessor.from_pretrained(root,local_files_only=True)
+    net = BlipForConditionalGeneration.from_pretrained(root,local_files_only=True,use_safetensors=False).eval().to(DEVICE)
+    result = []
+    with sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True) as db, torch.inference_mode():
+        for idx,png in db.execute("SELECT id,png FROM frames ORDER BY id"):
+            image = Image.open(io.BytesIO(png)).convert("RGB")
+            # A nearly black image carries no usable caption evidence.
+            if max(hi for _,hi in image.getextrema()) < 12:
+                continue
+            args = processor(images=image,return_tensors="pt").to(DEVICE)
+            tokens = net.generate(**args,max_new_tokens=32,do_sample=False)
+            result.append({"frame_id":idx,"text":processor.decode(tokens[0],skip_special_tokens=True)})
+    return {"observations":result,"revision":LOCK["blip_caption"]["revision"],"device":DEVICE}
+
+
+def sounds(path, query=False):
+    import wave
+    import numpy as np
+    import torch
+    from transformers import ClapModel, ClapProcessor
+    torch.set_num_threads(4)
+    root = model("clap_audio","GOODQ_SOUND_MODEL")
+    processor = ClapProcessor.from_pretrained(root,local_files_only=True)
+    net = ClapModel.from_pretrained(root,local_files_only=True,use_safetensors=False).eval().to(DEVICE)
+    def normalize(tensor):
+        return torch.nn.functional.normalize(tensor.float(),dim=-1).cpu().tolist()
+    with torch.inference_mode():
+        if query:
+            tokens = processor(text=[str(path)],padding=True,return_tensors="pt").to(DEVICE)
+            return normalize(net.get_text_features(**tokens))[0]
+        chunks = []
+        with wave.open(str(path),"rb") as wav:
+            rate = wav.getframerate()
+            if (rate,wav.getnchannels(),wav.getsampwidth()) != (48000,1,2):
+                raise ValueError("expected 48 kHz mono PCM")
+            while raw := wav.readframes(rate*10):
+                samples = np.frombuffer(raw,dtype="<i2").astype(np.float32)/32768
+                end = wav.tell()/rate
+                inputs = processor(audios=[samples],sampling_rate=rate,return_tensors="pt").to(DEVICE)
+                chunks.append({"start":end-len(samples)/rate,"end":end,"rms":float(np.sqrt(np.mean(samples**2))),
+                               "vector":normalize(net.get_audio_features(**inputs))[0]})
+    return {"intervals":chunks,"revision":LOCK["clap_audio"]["revision"],"device":DEVICE}
+
+
+def texts(path):
+    import torch
+    from transformers import AutoTokenizer,AutoModel
+    torch.set_num_threads(4)
+    root=model("sentence_transformer","GOODQ_TEXT_MODEL")
+    tokenizer=AutoTokenizer.from_pretrained(root,local_files_only=True)
+    encoder=AutoModel.from_pretrained(root,local_files_only=True,use_safetensors=True).eval().to(DEVICE)
+    rows=json.loads(Path(path).read_text(encoding="utf-8"))
+    with torch.inference_mode():
+        for i in range(0,len(rows),32):
+            batch=rows[i:i+32]
+            tokens=tokenizer([item["text"] for item in batch],padding=True,truncation=True,
+                             max_length=256,return_tensors="pt").to(DEVICE)
+            hidden=encoder(**tokens).last_hidden_state
+            mask=tokens.attention_mask.unsqueeze(-1)
+            vectors=torch.nn.functional.normalize((hidden*mask).sum(1)/mask.sum(1).clamp_min(1),dim=-1)
+            for row,vec in zip(batch,vectors.cpu().tolist(),strict=True):
+                row["vector"]=vec
+    return {"items":rows,"revision":LOCK["sentence_transformer"]["revision"]}
+
+
+if __name__ == "__main__":
+    operation, source, output = sys.argv[1:]
+    handlers = {"speech":speech,"visual":visual,"query":lambda q:visual(q,True),
+                "caption":captions,"sound":sounds,"sound-query":lambda q:sounds(q,True),"text":texts}
+    result = handlers[operation](source)
+    Path(output).write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8")

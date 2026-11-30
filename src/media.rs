@@ -2,6 +2,18 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{path::Path, process::Command};
 
+fn media_command(name: &str) -> Command {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(base) = exe.parent()
+    {
+        let bundled = base.join("ffmpeg/bin").join(format!("{name}.exe"));
+        if bundled.is_file() {
+            return Command::new(bundled);
+        }
+    }
+    Command::new(name)
+}
+
 pub fn execute(command: &mut Command) -> Result<Vec<u8>> {
     let program = command.get_program().to_string_lossy().into_owned();
     let output = command
@@ -40,7 +52,8 @@ pub struct Timeline {
 impl Timeline {
     pub fn probe(source: &Path) -> Result<Self> {
         let data = execute(
-            Command::new("ffprobe")
+            media_command("ffprobe")
+                .args(["-protocol_whitelist", "file,pipe"])
                 .args([
                     "-v",
                     "error",
@@ -72,6 +85,68 @@ impl Timeline {
 
     pub fn video(&self) -> &Video {
         &self.streams[0]
+    }
+
+    pub fn sample(
+        &self,
+        source: &Path,
+        dir: &Path,
+    ) -> Result<std::collections::BTreeMap<i64, std::path::PathBuf>> {
+        let stream = self.video();
+        let last = self
+            .frames
+            .last()
+            .context("missing video frames")?
+            .best_effort_timestamp;
+        let select = format!(
+            "settb={},select='isnan(prev_selected_t)+gte(t-prev_selected_t,5)+gt(scene,0.32)*gte(t-prev_selected_t,1)+eq(pts,{last})'",
+            stream.time_base
+        );
+        execute(
+            media_command("ffmpeg")
+                .args(["-protocol_whitelist", "file,pipe"])
+                .args(["-v", "error", "-nostdin", "-copyts", "-noautorotate", "-i"])
+                .arg(source)
+                .args([
+                    "-map",
+                    &format!("0:{}", stream.index),
+                    "-vf",
+                    &select,
+                    "-fps_mode",
+                    "passthrough",
+                    "-enc_time_base",
+                    "filter",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-frame_pts",
+                    "1",
+                    "-c:v",
+                    "png",
+                ])
+                .arg(dir.join("%d.png")),
+        )?;
+        let mut frames = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            let pts = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .context("invalid frame filename")?
+                .parse::<i64>()?;
+            ensure!(
+                self.frames
+                    .binary_search_by_key(&pts, |f| f.best_effort_timestamp)
+                    .is_ok(),
+                "sample clock mismatch"
+            );
+            frames.insert(pts, path);
+        }
+        ensure!(
+            frames.contains_key(&self.frames[0].best_effort_timestamp)
+                && frames.contains_key(&last),
+            "missing first or last sample"
+        );
+        Ok(frames)
     }
 
     pub fn pts_at(&self, milliseconds: u64) -> Result<i64> {
@@ -118,7 +193,8 @@ pub fn decode(
         .join("+");
     let filter = format!("settb={},select={matches}", stream.time_base);
     execute(
-        Command::new("ffmpeg")
+        media_command("ffmpeg")
+            .args(["-protocol_whitelist", "file,pipe"])
             .args(["-v", "error", "-nostdin", "-copyts", "-noautorotate", "-i"])
             .arg(source)
             .args([

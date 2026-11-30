@@ -1,0 +1,28 @@
+"""CLI bridge for the staged library; the Rust executable embeds these modules."""
+import json
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from staging import ingest
+import catalog
+from snapshot import backup
+from reader import serve
+
+
+def main():
+    exe, action, path, *args = sys.argv[1:]
+    root = Path(path).resolve()
+    if action == "ingest":
+        return ingest(exe,root,*args)
+    commands = {"promote":catalog.promote,"find":catalog.find,"timeline":catalog.timeline,
+                "recordings":catalog.recordings,"correct":catalog.correct,"reindex":catalog.reindex,
+                "relink":catalog.relink,"similar":catalog.similar,"sounds":lambda r,q:catalog.similar(r,q,True),
+                "serve":serve,"people":catalog.people,"person":catalog.person,"assign":catalog.assign,
+                "appearances":catalog.appearances,"matches":catalog.matches,"export":catalog.export,
+                "withdraw":catalog.withdraw,"semantic":catalog.semantic,"ask":catalog.ask,
+                "backup":backup,"related":catalog.related}
+    return commands[action](root,*args)
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(),ensure_ascii=True,allow_nan=False))

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GoodQ · Recording library</title>
+<style>
+:root{color-scheme:dark;font-family:"Segoe UI",system-ui,sans-serif;background:#11171a;color:#f0f4ef}
+*{box-sizing:border-box}body{margin:0}header,main{max-width:1240px;margin:auto;padding:1.5rem}
+header{border-bottom:1px solid #455053;display:flex;align-items:baseline;gap:1.5rem}h1{font-size:1.6rem;margin:0}
+main{display:grid;grid-template-columns:minmax(18rem,2fr) minmax(22rem,3fr);gap:2rem}label{display:block;margin-bottom:.4rem}
+select,input,button{background:#20292d;color:inherit;border:1px solid #637074;border-radius:4px;padding:.7rem;font:inherit}
+select{width:100%;margin-bottom:1rem}form{display:flex;gap:.4rem}input{min-width:0;flex:1}button{cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#354644}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ffe5a2}
+#hits{list-style:none;padding:0;max-height:56vh;overflow:auto}#hits button{width:100%;border:0;border-top:1px solid #435055;border-radius:0;text-align:left;padding:.65rem;background:transparent}
+#hits button:hover,#hits button[aria-pressed=true]{background:#293639}.meta{font-size:.78rem;color:#d4c19f;display:block;margin-bottom:.24rem}
+video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max-height:52vh}figure{margin:1rem 0}figcaption{padding:.45rem 0}
+#status{min-height:1.3em;color:#c2cdce}#chosen{line-height:1.5}button[disabled]{opacity:.5}
+@media(max-width:800px){main{grid-template-columns:1fr}#hits{max-height:30vh}}
+</style>
+<header><h1>GoodQ</h1><span>Recording library</span></header>
+<main><section><label for="record">Recording</label><select id="record"></select>
+<label for="query">Search promoted evidence</label><form><input id="query" type="search" placeholder="Spoken words or visible text"><button>Search</button></form>
+<p id="status" role="status"></p><ol id="hits" aria-label="Evidence"></ol></section>
+<section><video id="video" controls preload="metadata" aria-label="Source recording"></video>
+<a id="document" hidden target="_blank" rel="noopener">Open source document</a>
+<p id="chosen" aria-live="polite"></p><figure hidden><figcaption>Saved source frame</figcaption><img id="frame" alt="Frame used for this observation"></figure></section></main>
+<script>
+const byId=id=>document.getElementById(id), player=byId('video'), record=byId('record'), hits=byId('hits');
+let serial=0, request=0, pendingMedia=null;
+function time(t){return new Date(Math.max(0,t)*1000).toISOString().slice(11,23)}
+async function get(path){const r=await fetch(path);if(!r.ok)throw Error('Evidence could not be loaded.');return r.json()}
+function err(e){byId('status').textContent=e.message}
+async function show(row,button){
+ const n=++serial;record.value=row.recording;player.pause();
+ if(pendingMedia)pendingMedia.abort();
+ for(const b of hits.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
+ byId('chosen').textContent=time(row.start)+' · '+row.kind+' · '+(row.text||'Source observation');
+ const target='/source?id='+encodeURIComponent(row.recording);
+ const kind=record.selectedOptions[0]?.dataset.type;
+ player.hidden=kind==='document'||kind==='image';
+ const link=byId('document');link.hidden=kind!=='document';link.href=target+'#page='+(row.detail.page||1);
+ const img=byId('frame');img.closest('figure').hidden=!row.detail.frame_id;
+ if(row.detail.frame_id)img.src='/frame?id='+encodeURIComponent(row.recording)+'&frame='+row.detail.frame_id;
+ if(player.hidden)return;
+ if(player.getAttribute('src')!==target)player.src=target;
+ if(player.readyState<1){
+   const events=new AbortController(); pendingMedia=events;
+   try{await new Promise((ok,fail)=>{
+     events.signal.addEventListener('abort',ok,{once:true});
+     player.addEventListener('loadedmetadata',ok,{signal:events.signal});
+     player.addEventListener('error',()=>fail(Error('Recording unavailable.')),{signal:events.signal});
+   })}catch(e){if(n===serial)err(e);return}
+   finally{events.abort();if(pendingMedia===events)pendingMedia=null}
+ }
+ if(n!==serial)return;
+ player.currentTime=Math.max(0,row.start);
+}
+function render(rows){hits.replaceChildren();byId('status').textContent=rows.length+' observations';
+ for(const r of rows){const li=document.createElement('li'),b=document.createElement('button'),m=document.createElement('span');
+ m.className='meta';m.textContent=time(r.start)+' · '+r.kind+(r.reviewed?' · reviewed':'');
+ b.append(m,document.createTextNode(r.text||'Open source evidence'));b.onclick=()=>show(r,b).catch(err);li.append(b);hits.append(li)}}
+async function browse(){const n=++request;const q=byId('query').value.trim();
+ const rows=await get(q?'/find?q='+encodeURIComponent(q):'/timeline?id='+encodeURIComponent(record.value));
+ if(request===n)render(rows)}
+record.onchange=()=>{++serial;if(pendingMedia)pendingMedia.abort();player.pause();player.removeAttribute('src');
+ player.load();player.hidden=true;byId('document').hidden=true;byId('frame').closest('figure').hidden=true;
+ byId('chosen').textContent='';byId('query').value='';browse().catch(err)};
+document.querySelector('form').onsubmit=e=>{e.preventDefault();browse().catch(err)};
+get('/recordings').then(rows=>{for(const r of rows){const opt=new Option(r.name,r.id);opt.dataset.type=r.type;record.add(opt)}
+ if(rows.length)return browse();byId('status').textContent='No promoted recordings.'}).catch(err);
+</script></html>

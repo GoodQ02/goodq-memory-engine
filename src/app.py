@@ -20,7 +20,7 @@ def main():
                 "serve":serve,"people":catalog.people,"person":catalog.person,"assign":catalog.assign,
                 "appearances":catalog.appearances,"matches":catalog.matches,"export":catalog.export,
                 "withdraw":catalog.withdraw,"semantic":catalog.semantic,"ask":catalog.ask,
-                "backup":backup,"related":catalog.related}
+                "backup":backup,"related":catalog.related,"forget":catalog.forget,"event":catalog.event}
     return commands[action](root,*args)
 
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import zipfile
 
@@ -25,6 +26,25 @@ def extract(path, destination, expected, skip_root=False):
                 shutil.copyfileobj(src, dst)
 
 
+def include_crate_notices(folder):
+    repo = Path(__file__).resolve().parents[1]
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--offline", "--filter-platform",
+         "x86_64-pc-windows-msvc", "--format-version", "1"], cwd=repo))
+    for package in metadata["packages"]:
+        if package["id"] in metadata["workspace_members"]:
+            continue
+        source = Path(package["manifest_path"]).parent
+        notices = [p for p in source.iterdir() if p.is_file() and
+                   p.name.upper().startswith(("LICENSE", "LICENCE", "NOTICE", "COPYING"))]
+        if not notices:
+            raise ValueError(f"Missing license for {package['name']}")
+        destination = folder / "licenses" / f"{package['name']}-{package['version']}"
+        destination.mkdir(parents=True)
+        for path in notices:
+            shutil.copyfile(path, destination / path.name)
+
+
 def build(args):
     out = args.out.resolve()
     if out.exists():
@@ -33,9 +53,10 @@ def build(args):
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         folder = Path(tmp) / "GoodQ"
         folder.mkdir()
-        for name in ("README.md", "QUALIFICATION.md", "LICENSE"):
+        for name in ("README.md", "QUALIFICATION.md", "MODELS.md", "LICENSE"):
             shutil.copyfile(Path(__file__).resolve().parents[1] / name, folder / name)
         shutil.copyfile(args.exe, folder / "goodq.exe")
+        include_crate_notices(folder)
         extract(args.python_zip, folder / "runtime", "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d")
         extract(args.ffmpeg_zip, folder / "ffmpeg", "8d252cb9d6fc0d206c7d02128d822a1b62007943f44d85e4f8a8d19b305465e9", True)
         files = {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()

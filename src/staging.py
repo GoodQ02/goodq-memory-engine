@@ -1,5 +1,5 @@
 """Prepare immutable per-source evidence and resume previously verified stages."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -47,7 +47,22 @@ def inference(kind, source, output):
 def job_dir(root, key):
     if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
         raise ValueError("invalid job id")
-    return root / "jobs" / key
+    folder = root / "jobs" / key
+    if folder.resolve() != folder:
+        raise ValueError("job must be stored inside the selected library")
+    return folder
+
+
+@contextmanager
+def job_writer(root, key):
+    folder = job_dir(root, key)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    path = folder.with_suffix(".lock")
+    if path.resolve() != path:
+        raise ValueError("invalid job lock")
+    with closing(sqlite3.connect(path, timeout=10)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        yield folder
 
 
 def checked_job(root, key):
@@ -68,6 +83,8 @@ def checked_job(root, key):
             expected.add("scenes")
         if job["policy"]["profile"] == "multimodal":
             expected.add("text")
+            if kind == "video" and job["policy"]["version"] >= 3:
+                expected.add("tracks")
             if kind in ("video", "image"):
                 expected.update(("perception", "caption"))
             if kind in ("video", "audio"):
@@ -91,12 +108,14 @@ def ingest(exe, root, source):
         raise ValueError("unknown processing profile")
     policy = {"application": app, "device": device, "profile":profile,
               "asr":os.environ.get("GOODQ_ASR_VARIANT","medium"),
-              "speech_gate":os.environ.get("GOODQ_SPEECH_GATE","vad"),"version": 2}
+              "speech_gate":os.environ.get("GOODQ_SPEECH_GATE","vad"),
+              "voice_exemplars":bool(os.environ.get("GOODQ_VOICE_MODEL")),"version": 3}
     key = hashlib.sha256((sha + json.dumps(policy, sort_keys=True)).encode()).hexdigest()
     folder = job_dir(root, key)
-    folder.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(folder / "writer.sqlite", timeout=1)) as lock:
-        lock.execute("BEGIN IMMEDIATE")
+    with job_writer(root, key):
+        if folder.with_suffix(".removing").exists():
+            raise ValueError("finish the pending removal before ingesting")
+        folder.mkdir(exist_ok=True)
         state = folder / "job.json"
         job = load(state) if state.exists() else {
             "id": key, "source_sha": sha, "source": str(source), "policy": policy,
@@ -158,6 +177,8 @@ def ingest(exe, root, source):
                     raise ValueError("unrecognized diarization model")
                 execute(os.environ["GOODQ_DIAR_BIN"], "diarize", wav, "--model", model,
                         "--device", "cpu", "--format", "json", "-o", out)
+                if policy["voice_exemplars"]:
+                    execute(os.environ["GOODQ_ASR_PYTHON"],"-I",Path(__file__).with_name("voice.py"),wav,out)
             else:
                 inference(kind, wav, out)
             result = load(out)
@@ -204,6 +225,9 @@ def ingest(exe, root, source):
                     atomic_json(out,{"intervals":[{"start":a,"end":b} for a,b in zip(edges,edges[1:])],
                                      "producer":"ffmpeg scdet","threshold":10})
                 stage("scenes","json",scenes)
+                if profile=="multimodal":
+                    from tracks import build as track_objects
+                    stage("tracks","json",lambda out: atomic_json(out,track_objects(folder)))
             if profile=="multimodal":
                 def text_index(out):
                     from catalog import observations

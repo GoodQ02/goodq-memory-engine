@@ -19,11 +19,13 @@ Open the printed loopback address. Ingest writes checksummed artifacts under a c
 | Search text, images or sound | `find LIB PHRASE`, `semantic LIB QUERY`, `similar LIB QUERY`, `sounds LIB QUERY` |
 | Retrieve cited passages | `ask LIB QUERY` |
 | Review text | `correct LIB EVIDENCE "reviewed text"`, `reindex LIB` |
+| Record an event | `event LIB "event title" EVIDENCE_ID ...` links an owner-reviewed event to its source intervals |
 | Review face candidates | `matches LIB FACE`, `person LIB NAME`, `assign LIB FACE PERSON_ID`, `assign LIB FACE unknown` |
 | Reopen reviewed identities | `people LIB`, `appearances LIB PERSON_ID` |
 | Move source media | `relink LIB JOB NEW_SOURCE_PATH` verifies the content hash |
 | Export or back up | `export LIB JOB` writes JSON to stdout. `backup LIB NEW_DIRECTORY` creates a directly usable library with all promoted and withdrawn evidence and owner edits. Copy source recordings separately. |
 | Withdraw a recording | `withdraw LIB JOB` hides it from search and playback. Promoting the job again restores visibility. |
+| Remove one recording | `forget LIB JOB SOURCE_SHA256` deletes the catalog entries and owned job artifacts. Its scope is the selected library. Source files and independent backups are separate. An interrupted removal can be retried with the same ID and hash. |
 
 For an exact-frame OCR library, pass times in milliseconds from the first displayed picture. `import example.sqlite input.mp4 0 850`, `search example.sqlite ORBIT` and `open example.sqlite FRAME_ID output.png` use the standalone SQLite file. `frames example.sqlite` reports stream, presentation timestamp, time base and hashes. A full video ingest samples visual changes and adds a frame at intervals of about five seconds. Use exact-frame import to inspect shorter events between samples.
 
@@ -35,7 +37,7 @@ Build with `cargo build --release --locked --offline` from a populated Cargo cac
 python scripts/build_bundle.py --exe target/release/goodq.exe --python-zip python-3.10-embed-amd64.zip --ffmpeg-zip ffmpeg-n8.1.2-34-g9b6c8969e0-win64-lgpl-shared-8.1.zip --out GoodQ
 ```
 
-Set the following variables in the calling process. Model variables refer to unpacked local directories except for the diarization GGUF. GoodQ verifies pinned model files before inference. The tested GPU configuration uses a 16 GiB NVIDIA card and 64 GiB system memory.
+Set the following variables in the calling process. Model variables refer to unpacked local directories except for the diarization GGUF and voice ONNX file. GoodQ verifies pinned model files before inference. The tested GPU configuration uses a 16 GiB NVIDIA card and 64 GiB system memory. [Offline model sources](MODELS.md)
 
 | Variable | Value |
 | --- | --- |
@@ -48,6 +50,7 @@ Set the following variables in the calling process. Model variables refer to unp
 | `GOODQ_SOUND_MODEL`, `GOODQ_TEXT_MODEL` | LAION CLAP HTSAT unfused and sentence-transformers all-MiniLM-L6-v2 |
 | `GOODQ_OBJECT_MODEL`, `GOODQ_FACE_MODEL`, `GOODQ_FACE_EMBED` | OpenCV Zoo YOLOX, YuNet and SFace ONNX directories |
 | `GOODQ_DIAR_BIN`, `GOODQ_DIAR_MODEL` | NeMo-Speech.cpp 0.3.0 executable and pinned Nemotron-3-Diarization Q8_0 GGUF |
+| `GOODQ_VOICE_MODEL` | Optional WeSpeaker English VoxCeleb ResNet34 LM ONNX from sherpa-onnx. Enables candidate voice matching from a locally isolated turn of at least 1.5 seconds. Requires sherpa-onnx 2.0.3 in the ASR worker. `assign` and `matches` accept voice as well as face observations. |
 | `GOODQ_PDFTOTEXT` | Installed Poppler pdftotext executable for text-layer PDFs |
 | `GOODQ_PROFILE` | `multimodal` (default), or `core` for speech, OCR, image embeddings and video scene intervals |
 | `GOODQ_ASR_VARIANT`, `GOODQ_SPEECH_GATE` | Defaults are `medium` and `vad`. Experiments support `large_v3` with matching weights and `continuous` transcription. |
@@ -55,6 +58,12 @@ Set the following variables in the calling process. Model variables refer to unp
 Standalone audio uses speech, anonymous local speaker turns and sound windows. Images use the visual pipeline. PDF page evidence comes from the embedded text layer. Named identity is an explicit assignment. Speaker numbers belong to one recording. Scene membership records temporal overlap. Model captions and candidate similarities remain separately identifiable.
 
 ## Verification
+
+To assemble a relocatable worker offline, run `scripts/build_worker.py KIND --python-zip ARCHIVE --wheels WHEEL_DIRECTORY --out NEW_DIRECTORY` with 64-bit CPython 3.10. Repeat `--wheels` for additional preloaded wheel directories. Supported worker names are `ocr`, `asr` and `vision`. The script installs only local wheels into the embedded runtime. For CUDA speech, make the compatible cuBLAS and cuDNN libraries available to the worker process. The tested Torch wheel contains these under `Lib/site-packages/torch/lib`.
+
+For a permanent workstation installation, create `goodq.local.json` next to the executable. It maps the path variables in the table to local filenames or directories. Relative values resolve from the executable. Process environment settings take precedence. Keep this machine-local configuration separate from the redistributable application.
+
+For video, the multimodal profile also associates same-class object boxes across adjacent sampled frames within the same visual shot. Each track lists its constituent observations. Motion and identity between samples are uncertain.
 
 Run `cargo test --locked --offline`, then `python tests/generated_ocr.py --cli target/release/goodq.exe` and `python tests/test_library.py target/release/goodq.exe` with the workers configured. The fixture generator uses an FFmpeg build with Flite, drawtext and libx264. The tests create an original movie, exercise a failed stage and retry, compare exact decoded pixels, reopen, correct, withdraw, restore and back up the library. See [public fixture results](QUALIFICATION.md) for measurements on independent recordings.
 

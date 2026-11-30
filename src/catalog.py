@@ -5,8 +5,9 @@ import json
 from pathlib import Path
 import sqlite3
 import tempfile
+import hashlib
 
-from staging import checked_job, digest, inference, job_dir, load
+from staging import atomic_json, checked_job, digest, inference, job_dir, job_writer, load
 
 SCHEMA = """
 CREATE TABLE recordings(id TEXT PRIMARY KEY, sha TEXT UNIQUE, path TEXT, duration REAL, media TEXT);
@@ -65,6 +66,10 @@ def observations(folder, job):
     turns = []
     if "speakers" in job["stages"]:
         speakers = load(folder / "speakers.json")
+        for item in speakers.get("voices",[]):
+            offset = speakers["start"] - origin
+            yield record("voice",item["speaker"],item["start"]+offset,item["end"]+offset,
+                         f"Speaker {item['speaker']}",item)
         for i, segment in enumerate(speakers["segments"]):
             offset = speakers["start"] - origin
             a, b = segment["start"] + offset, segment["end"] + offset
@@ -102,9 +107,23 @@ def observations(folder, job):
             for item in load(folder/"caption.json")["observations"]:
                 idx=item["frame_id"]
                 yield record("caption",idx,times[idx],times[idx],item["text"],{"frame_id":idx})
+        if "tracks" in job["stages"]:
+            tracks=load(folder/"tracks.json")
+            for i,group in enumerate(tracks["groups"]):
+                members=group["members"]
+                yield record("track",i,times[members[0]["frame"]],times[members[-1]["frame"]],group["label"],
+                             {"basis":tracks["method"],"frame_id":members[0]["frame"],
+                              "observations":[f"{job['id']}:object:{m['object']}" for m in members]})
 
 
 def promote(root, key):
+    with job_writer(root, key) as folder:
+        if folder.with_suffix(".removing").exists():
+            raise ValueError("recording removal in progress")
+        return promote_locked(root, key)
+
+
+def promote_locked(root, key):
     folder, job = checked_job(root, key)
     meta = load(folder/"media.json")
     with closing(connect(root, True)) as db, db:
@@ -157,7 +176,7 @@ def timeline(root, key):
 def correct(root, id_, text):
     with closing(connect(root,True)) as db, db:
         row = db.execute("SELECT kind FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=?",(id_,)).fetchone()
-        if not row or row[0] not in ("speech","ocr","caption","object"):
+        if not row or row[0] not in ("speech","ocr","caption","object","event","page"):
             raise ValueError("unknown or ineligible text observation")
         db.execute("INSERT INTO corrections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text",(id_,text))
         db.execute("DELETE FROM words WHERE id=?",(id_,))
@@ -223,8 +242,8 @@ def people(root):
 def assign(root,evidence,person_id):
     with closing(connect(root,True)) as db, db:
         row=db.execute("SELECT kind FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=?",(evidence,)).fetchone()
-        if not row or row[0]!="face":
-            raise ValueError("assignment requires a face observation")
+        if not row or row[0] not in ("face","voice"):
+            raise ValueError("assignment requires a face or voice observation")
         if person_id=="unknown":
             db.execute("DELETE FROM assignments WHERE id=?",(evidence,))
         else:
@@ -241,12 +260,12 @@ def appearances(root,person_id):
 
 def matches(root,id_):
     with closing(connect(root)) as db:
-        source=db.execute("SELECT detail FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=? AND kind='face'",(id_,)).fetchone()
+        source=db.execute("SELECT detail,kind FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=? AND kind IN ('face','voice')",(id_,)).fetchone()
         if not source:
-            raise ValueError("unknown face")
+            raise ValueError("unknown face or voice")
         reference=json.loads(source[0])["vector"]
         ranked=[]
-        for row in db.execute(SELECT+" WHERE e.kind='face' AND e.id<>?",(id_,)):
+        for row in db.execute(SELECT+" WHERE e.kind=? AND e.id<>?",(source[1],id_)):
             item=unpack(row)
             vector=item["detail"].pop("vector")
             score=sum(a*b for a,b in zip(reference,vector,strict=True))
@@ -272,6 +291,48 @@ def withdraw(root,key):
             raise ValueError("unknown recording")
         db.execute("INSERT OR IGNORE INTO withdrawn VALUES(?)",(key,))
     return {"withdrawn":key}
+
+
+def forget(root, key, expected_sha):
+    """Remove one recording and its owned artifacts. A durable marker supports retry."""
+    with job_writer(root, key) as folder:
+        marker = folder.with_suffix(".removing")
+        if marker.resolve() != marker:
+            raise ValueError("invalid removal marker")
+        if marker.exists():
+            intent = load(marker)
+        else:
+            _, job = checked_job(root, key)
+            intent = {"sha":job["source_sha"], "files":[s["file"] for s in job["stages"].values()]}
+        if intent["sha"] != expected_sha:
+            raise ValueError("source hash mismatch")
+        allowed = {"job.json", "writer.sqlite", "ocr.sqlite"} | {
+            name+".json" for name in ("media","speech","vision","perception","caption","sound",
+                                      "speakers","scenes","tracks","text","document")}
+        owned = set(intent["files"]) | {"job.json","writer.sqlite"}
+        if not owned <= allowed:
+            raise ValueError("unrecognized evidence filename")
+        files = list(folder.iterdir()) if folder.exists() else []
+        if any(f.name not in owned or f.resolve()!=f or not f.is_file() for f in files):
+            raise ValueError("unrecognized file in job directory")
+        with closing(connect(root,True)) as db, db:
+            row = db.execute("SELECT sha FROM recordings WHERE id=?", (key,)).fetchone()
+            if row and row[0] != expected_sha:
+                raise ValueError("catalog source hash mismatch")
+            if not marker.exists():
+                atomic_json(marker, intent)
+            rows = "SELECT id FROM evidence WHERE recording=?"
+            for table in ("words","assignments","corrections"):
+                db.execute(f"DELETE FROM {table} WHERE id IN ({rows})",(key,))
+            for table in ("evidence","withdrawn"):
+                db.execute(f"DELETE FROM {table} WHERE recording=?",(key,))
+            db.execute("DELETE FROM recordings WHERE id=?",(key,))
+        for f in files:
+            f.unlink()
+        if folder.exists():
+            folder.rmdir()
+        marker.unlink()
+    return {"removed":key}
 
 
 def semantic(root,query):
@@ -327,3 +388,26 @@ def related(root, evidence_id):
                 (row["recording"],scene["end"],scene["start"],scene["start"]))
             groups.append({"scene":scene["id"],"observations":[r["id"] for r in rows]})
         return {"observation":evidence_id,"scenes":groups}
+
+
+def event(root,label,*citations):
+    citations=sorted(set(citations))
+    label=label.strip()
+    if not label or not citations:
+        raise ValueError("a reviewed event needs a title and source observations")
+    with closing(connect(root,True)) as db, db:
+        rows=[db.execute(SELECT+" WHERE e.id=?",(key,)).fetchone() for key in citations]
+        if any(row is None or row["kind"]=="event" for row in rows):
+            raise ValueError("event citation must be a published source observation")
+        recording=rows[0]["recording"]
+        if any(r["recording"]!=recording for r in rows):
+            raise ValueError("event citations must belong to the same recording")
+        suffix=hashlib.sha256(json.dumps([label,citations]).encode()).hexdigest()
+        key=f"{recording}:event:{suffix}"
+        if not db.execute("SELECT 1 FROM evidence WHERE id=?",(key,)).fetchone():
+            detail=json.dumps({"citations":citations,"basis":"owner review"})
+            db.execute("INSERT INTO evidence VALUES(?,?,?,?,?,?,?)",
+                       (key,recording,"event",min(r["start"] for r in rows),max(r["end"] for r in rows),label,detail))
+            db.execute("INSERT INTO corrections VALUES(?,?)",(key,label))
+            db.execute("INSERT INTO words VALUES(?,?)",(key,label))
+        return unpack(db.execute(SELECT+" WHERE e.id=?",(key,)).fetchone())

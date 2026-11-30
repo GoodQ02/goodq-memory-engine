@@ -42,6 +42,9 @@ def verify(cli, root, movie):
     call("promote",root,job["id"])
     call("reindex",root)
     assert call("find",root,"reviewed")[0]["id"]==hit["id"]
+    event=call("event",root,"Garden sequence",hit["id"])
+    assert call("find",root,"Garden sequence")[0]["detail"]["citations"]==[hit["id"]]
+    assert event["reviewed"]
     assert call("export",root,job["id"])["recording"]["sha"]==job["source_sha"]
     scenes=[r for r in call("timeline",root,job["id"]) if r["kind"]=="scene"]
     assert scenes[0]["start"] == 0 and scenes[-1]["end"]==8
@@ -51,6 +54,12 @@ def verify(cli, root, movie):
     assert call("backup",root,restored)["recordings"]==1
     assert call("find",restored,"reviewed")==call("find",root,"reviewed")
     assert call("timeline",restored,job["id"])==call("timeline",root,job["id"])
+    wrong=subprocess.run([cli,"forget",restored,job["id"],"0"*64],capture_output=True)
+    assert wrong.returncode and call("find",restored,"reviewed")
+    assert call("forget",restored,job["id"],job["source_sha"])["removed"]==job["id"]
+    assert not (restored/"jobs"/job["id"]).exists()
+    assert call("find",restored,"reviewed")==[] and movie.exists()
+    assert call("find",root,"reviewed")
     return job
 
 

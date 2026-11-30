@@ -1,5 +1,6 @@
 mod library;
 mod media;
+mod runtime;
 
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
@@ -12,8 +13,9 @@ fn source_hash(source: &Path) -> Result<String> {
 }
 
 fn import(db: &Path, source: &Path, times: &[String]) -> Result<Vec<i64>> {
-    let python =
-        env::var_os("GOODQ_OCR_PYTHON").context("set GOODQ_OCR_PYTHON to the OCR interpreter")?;
+    let runtime = runtime::Runtime::load()?;
+    let mut python = Command::new(runtime.ocr_python()?);
+    runtime.command_env(&mut python);
     let source = fs::canonicalize(source)?;
     let sha = source_hash(&source)?;
     let timeline = media::Timeline::probe(&source)?;
@@ -34,7 +36,7 @@ fn import(db: &Path, source: &Path, times: &[String]) -> Result<Vec<i64>> {
         media::decode(&source, timeline.video(), &frames, dir.path())?;
     }
     media::execute(
-        Command::new(python)
+        python
             .args(["-I", "-c", include_str!("ocr_worker.py")])
             .arg(dir.path()),
     )?;
@@ -45,7 +47,7 @@ fn import(db: &Path, source: &Path, times: &[String]) -> Result<Vec<i64>> {
 
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
-    let usage = "goodq COMMAND LIBRARY [arguments]\n  ingest LIB FILE | promote LIB JOB | recordings LIB | timeline LIB JOB\n  find|similar|semantic|sounds|ask LIB QUERY | serve LIB [PORT]\n  correct LIB ID TEXT | reindex LIB | relink LIB JOB FILE | withdraw|export LIB JOB | backup LIB NEW_FOLDER | related LIB ID\n  person LIB NAME | people LIB | assign LIB FACE PERSON|unknown | appearances LIB PERSON | matches LIB FACE\n  import OCR.sqlite VIDEO [MS...] | frames OCR.sqlite | search OCR.sqlite TEXT | open OCR.sqlite FRAME_ID OUTPUT.png";
+    let usage = "goodq COMMAND LIBRARY [arguments]\n  ingest LIB FILE | promote LIB JOB | recordings LIB | timeline LIB JOB\n  find|similar|semantic|sounds|ask LIB QUERY | serve LIB [PORT]\n  correct LIB ID TEXT | reindex LIB | relink LIB JOB FILE | withdraw|export LIB JOB | backup LIB NEW_FOLDER | related LIB ID | forget LIB JOB SOURCE_SHA256\n  person LIB NAME | people LIB | assign LIB FACE PERSON|unknown | appearances LIB PERSON | matches LIB FACE_OR_VOICE | event LIB TITLE EVIDENCE...\n  import OCR.sqlite VIDEO [MS...] | frames OCR.sqlite | search OCR.sqlite TEXT | open OCR.sqlite FRAME_ID OUTPUT.png";
     if args == ["--help"] || args == ["-h"] {
         println!("{usage}");
         return Ok(());
@@ -78,6 +80,8 @@ fn main() -> Result<()> {
             | "ask"
             | "backup"
             | "related"
+            | "forget"
+            | "event"
     ) {
         let dir = tempfile::tempdir()?;
         for (name, data) in [
@@ -90,6 +94,8 @@ fn main() -> Result<()> {
             ("model-lock.json", include_str!("model-lock.json")),
             ("staging.py", include_str!("staging.py")),
             ("snapshot.py", include_str!("snapshot.py")),
+            ("voice.py", include_str!("voice.py")),
+            ("tracks.py", include_str!("tracks.py")),
         ] {
             fs::write(dir.path().join(name), data)?;
         }
@@ -104,6 +110,7 @@ fn main() -> Result<()> {
             }
         });
         let mut command = Command::new(python);
+        runtime::Runtime::load()?.command_env(&mut command);
         let ffmpeg = base.join("ffmpeg/bin");
         if ffmpeg.is_dir() {
             let inherited = env::var_os("PATH").unwrap_or_default();

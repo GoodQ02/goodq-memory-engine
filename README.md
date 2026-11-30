@@ -2,13 +2,25 @@
 
 GoodQ aims to turn a local recording into a searchable timeline. A result should open the image or audio that supports it. Someone using the library should be able to correct a transcript, leave a person unidentified, and find the same evidence after reopening or moving the library.
 
-This is a design-stage branch. The first target is an offline Windows desktop with a 16 GiB NVIDIA GPU and 64 GiB of system memory.
+The first implemented feature is a Rust CLI for targeted video OCR. It runs locally on CPU with pinned PP-OCRv6 medium models. The broader design targets a Windows desktop with a 16 GiB NVIDIA GPU and 64 GiB of system memory.
 
 ## First working feature
 
-Import a video, find text visible late in the recording, and open the corresponding frame. Also search for an invented string from a blank-frame control. It must yield zero literal OCR hits. Run the entire path through the application's real import, search and playback interfaces. Record the source hash, stream, presentation timestamp, image region, raw reading, model revision and review state so the result can be checked independently.
+Build with `cargo build --locked` (Windows MSVC tested). For an offline build, populate the Cargo cache first and add `--offline`. Put FFmpeg and FFprobe on PATH. For import, set `GOODQ_OCR_PYTHON` to a local Python interpreter with PaddleOCR 3.7.0, PaddleX 3.7.2 and ONNX Runtime 1.23.2. Set `GOODQ_OCR_DET` and `GOODQ_OCR_REC` to the respective PP-OCRv6 medium ONNX model directories containing inference.onnx, inference.yml and inference.json. Import verifies the pinned files and reuses one OCR worker across all selected frames.
 
-Start each increment with a failing acceptance test. Use an operator-supplied recording locally and an independently generated, redistributable clip in public tests. The public clip should put audio before video in stream order, show a brief overlay near the end, and let audio continue past the last picture. A missing private fixture must be visible in a qualification report.
+Pass the library path, source video and desired times in milliseconds from the first displayed picture. This example indexes two frames. The search returns a frame ID, raw OCR text, bounding box in source pixels and recognizer score. Use the returned frame ID with `open` to save a verified PNG to a new path.
+
+```powershell
+$goodq = ".\target\debug\goodq.exe"
+& $goodq import example.sqlite input.mp4 0 850
+& $goodq frames example.sqlite
+& $goodq search example.sqlite "ORBIT"
+& $goodq open example.sqlite 2 opened-frame.png
+```
+
+The standalone SQLite library holds the lossless frames, source identity, selected stream, presentation timestamps, model revisions and unreviewed OCR regions. Search uses FTS5 literal phrase matching. Every read command opens the library read-only and runs without OCR dependencies. Import commits all selected frames together.
+
+Run `python tests/generated_ocr.py --cli ./target/debug/goodq.exe` with the import environment configured to exercise a shareable clip containing a blank opening, a late overlay and a longer audio tail. The test creates fresh media, compares the opened pixels against a separate sequential decode by frame number, then closes and reopens the library and repeats. For a private reference recording, use `python tests/ocr_slice.py --help` for the explicit fixture, timestamp and expected result arguments.
 
 ## Proposed implementation
 

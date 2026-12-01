@@ -13,6 +13,7 @@ import threading
 from urllib.parse import urlsplit,parse_qs
 import catalog
 import sightings
+import filming_dates
 from staging import job_dir
 
 
@@ -41,12 +42,16 @@ def serve(root, port="0", *, review_enabled=False):
             try:
                 if path=="/":
                     return self.send(Path(__file__).with_name("reader.html").read_bytes(),"text/html; charset=utf-8")
+                if path=="/filming-dates.js":
+                    return self.send(Path(__file__).with_name("filming-dates.js").read_bytes(),"text/javascript; charset=utf-8")
                 if path=="/recordings":
                     value=[{"id":r["id"],"name":Path(r["path"]).name,"duration":r["duration"],"type":r["type"]} for r in catalog.recordings(root)]
                 elif path=="/find":
                     value=catalog.find(root,params["q"][0])
                 elif path=="/timeline":
                     value=catalog.timeline(root,params["id"][0])
+                elif path=="/filming-dates":
+                    value={**filming_dates.read(root,params["id"][0]), "can_review":review_enabled}
                 elif path=="/sightings":
                     value=sightings.candidates(root,params["id"][0])
                 elif path=="/sighting-references":
@@ -79,7 +84,7 @@ def serve(root, port="0", *, review_enabled=False):
             if (not review_enabled or self.headers.get("Host") != host
                     or self.headers.get("Origin") != "http://" + host):
                 return self.send_error(403)
-            if self.path != "/review-sighting":
+            if self.path not in ("/review-sighting","/review-month","/clear-month"):
                 return self.send_error(404)
             if self.headers.get_content_type() != "application/json":
                 return self.send_error(415)
@@ -88,10 +93,14 @@ def serve(root, port="0", *, review_enabled=False):
                 if not 0 < size <= 2048:
                     return self.send_error(413)
                 item=json.loads(self.rfile.read(size))
-                result=sightings.review(root,item["reference"],item["candidate"],item["decision"])
+                if self.path == "/review-sighting":
+                    result=sightings.review(root,item["reference"],item["candidate"],item["decision"])
+                else:
+                    result=filming_dates.review(root,item["recording"],item["spoken_id"],item["spoken_date"],
+                                                item["overlay_id"],item["overlay_date"],remove=self.path=="/clear-month")
                 self.send(json.dumps(result).encode(),"application/json")
             except (ValueError,KeyError,TypeError):
-                self.send_error(400,"Invalid sighting review")
+                self.send_error(400,"Invalid review")
             except sqlite3.Error:
                 self.send_error(503,"Review could not be saved")
 

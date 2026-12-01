@@ -54,6 +54,9 @@ fn main() -> Result<()> {
             "  sightings LIB OBJECT | review-sighting LIB OBJECT CANDIDATE confirmed|rejected|candidate"
         );
         println!("  sighting-references LIB | serve-review LIB [PORT]");
+        println!(
+            "  filming-dates LIB JOB | review-month LIB JOB SPEECH_ID SPOKEN_DATE OCR_ID OVERLAY_DATE"
+        );
         return Ok(());
     }
     let [action, library, rest @ ..] = args.as_slice() else {
@@ -90,6 +93,8 @@ fn main() -> Result<()> {
             | "review-sighting"
             | "sighting-references"
             | "serve-review"
+            | "filming-dates"
+            | "review-month"
     ) {
         let dir = tempfile::tempdir()?;
         for (name, data) in [
@@ -105,6 +110,8 @@ fn main() -> Result<()> {
             ("voice.py", include_str!("voice.py")),
             ("tracks.py", include_str!("tracks.py")),
             ("sightings.py", include_str!("sightings.py")),
+            ("filming_dates.py", include_str!("filming_dates.py")),
+            ("filming-dates.js", include_str!("filming-dates.js")),
             ("object_appearance.py", include_str!("object_appearance.py")),
         ] {
             fs::write(dir.path().join(name), data)?;

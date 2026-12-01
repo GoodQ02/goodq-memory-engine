@@ -19,6 +19,8 @@ The film and subtitle scores can be reproduced with `tests/subtitle_comparison.p
 
 ## Fixture sources and attribution
 
+The original CC0 filming-date fixture is generated offline by `tests/filming_date_fixture.py`. Its speech says June 12, 1994 and its overlay shows June 18, 1994. After an owner saved June 1994 and restarted the reader, both original observations reopened and the filing contained no day. The speech segment began at 0.85 seconds and the saved overlay frame at 10.00 seconds matched a separate decode by display ordinal. `tests/filming_month.py` checks catalog persistence and `tests/filming_month_reader.py` exercises saving, clearing, restarting and playing both citations.
+
 Two fourteen-second audio excerpts from the same White House addresses independently exercised voice matching. The reviewed presenter exemplar from the other recording scored 0.751. The largest similarity among three unrelated AMI speaker exemplars was 0.240. Both reviewed voice links reopened. A fresh Windows CPU worker installation also ingested the generated movie with the host interpreters and FFmpeg absent from PATH. A networking-disabled Windows Sandbox blocked the unsigned application under Device Guard, including after copying into Program Files.
 
 - *Tears of Steel*, Blender Foundation and Blender Institute, CC BY 3.0. The downscaled copy retained the credits. [Project and license](https://mango.blender.org/about/) · [Source video and subtitles](https://media.xiph.org/tearsofsteel/)

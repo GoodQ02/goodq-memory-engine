@@ -42,6 +42,15 @@ def connect(root, write=False):
             raise ValueError("unrecognized library")
         if write:
             db.execute("CREATE TABLE IF NOT EXISTS withdrawn(recording TEXT PRIMARY KEY REFERENCES recordings(id))")
+            db.execute("""CREATE TABLE IF NOT EXISTS filming_month_reviews(
+                recording TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+                spoken_id TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+                spoken_date TEXT NOT NULL,
+                overlay_id TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+                overlay_date TEXT NOT NULL,
+                year INTEGER NOT NULL CHECK(year BETWEEN 1 AND 9999),
+                month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+                PRIMARY KEY(recording,spoken_id,spoken_date,overlay_id,overlay_date))""")
             db.execute("""CREATE TABLE IF NOT EXISTS sighting_reviews(
                 reference TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
                 candidate TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
@@ -290,6 +299,7 @@ def sighting_reviews(db, where="", args=()):
 
 
 def export(root,key):
+    import filming_dates
     with closing(connect(root)) as db:
         row=db.execute("SELECT id,sha,duration,media FROM published WHERE id=?",(key,)).fetchone()
         if not row:
@@ -298,8 +308,9 @@ def export(root,key):
             FROM assignments a JOIN people p ON p.id=a.person JOIN evidence e ON e.id=a.id
             WHERE e.recording=?""",(key,))]
         sightings = [dict(pair) for pair in sighting_reviews(db, " WHERE a.recording=? OR b.recording=?", (key,key))]
+        dates = filming_dates.saved_decisions(db,key)
     return {"schema":1,"recording":dict(row),"timeline":timeline(root,key),"reviewed_people":labels,
-            "sighting_reviews":sightings}
+            "sighting_reviews":sightings,"filming_dates":dates}
 
 
 def withdraw(root,key):

@@ -19,6 +19,7 @@ Open the printed loopback address. Ingest writes checksummed artifacts under a c
 | Search text, images or sound | `find LIB PHRASE`, `semantic LIB QUERY`, `similar LIB QUERY`, `sounds LIB QUERY` |
 | Retrieve cited passages | `ask LIB QUERY` |
 | Review text | `correct LIB EVIDENCE "reviewed text"`, `reindex LIB` |
+| Review a filming month | `filming-dates LIB JOB` lists source dates and decisions. In `serve-review`, open **Filming dates**, inspect both sources, and choose **Save month and year**. |
 | Record an event | `event LIB "event title" EVIDENCE_ID ...` links an owner-reviewed event to its source intervals |
 | Review face candidates | `matches LIB FACE`, `person LIB NAME`, `assign LIB FACE PERSON_ID`, `assign LIB FACE unknown` |
 | Reopen reviewed identities | `people LIB`, `appearances LIB PERSON_ID` |

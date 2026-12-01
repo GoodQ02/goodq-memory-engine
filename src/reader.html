@@ -17,11 +17,15 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 .picture{position:relative;display:inline-block;max-width:100%}.picture img{display:block}
 #box{position:absolute;border:3px solid white;box-shadow:0 0 0 2px black;pointer-events:none;box-sizing:border-box}
 #candidates{max-height:38vh;overflow:auto;padding-left:1.5rem}#candidates li{margin:.4rem 0}
+#date-panel{margin-top:1rem}#date-panel summary{cursor:pointer;font-weight:600}
+#date-panel button{margin:.2rem .3rem .2rem 0}#date-panel label{margin-top:.8rem}
 @media(max-width:800px){main{grid-template-columns:1fr}#hits{max-height:30vh}}
 </style>
 <header><h1>GoodQ</h1><span>Recording library</span></header>
 <main><section><label for="record">Recording</label><select id="record"></select>
 <label for="query">Search promoted evidence</label><form><input id="query" type="search" placeholder="Spoken words or visible text"><button>Search</button></form>
+<details id="date-panel"><summary>Filming dates</summary>
+<div id="saved-dates"></div><div id="date-sources"></div><p id="date-status" role="status"></p></details>
 <p id="status" role="status"></p><ol id="hits" aria-label="Evidence"></ol></section>
 <section><video id="video" controls preload="metadata" aria-label="Source recording"></video>
 <a id="document" hidden target="_blank" rel="noopener">Open source document</a>
@@ -42,7 +46,8 @@ async function show(row,button,withinComparison=false){
  selected=row;
  if(!withinComparison)closeComparison();
  byId('compare').hidden=withinComparison||row.kind!=='object';
- const n=++serial;record.value=row.recording;player.pause();
+ const n=++serial;const switched=record.value!==row.recording;record.value=row.recording;player.pause();
+ if(switched)record.dispatchEvent(new Event('recording-selected'));
  if(pendingMedia)pendingMedia.abort();
  for(const b of hits.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
  byId('chosen').textContent=time(row.start)+' · '+row.kind+' · '+(row.text||'Source observation');
@@ -134,5 +139,5 @@ record.onchange=()=>{closeComparison();byId('compare').hidden=true;++serial;if(p
  byId('chosen').textContent='';byId('query').value='';browse().catch(err)};
 document.querySelector('form').onsubmit=e=>{e.preventDefault();browse().catch(err)};
 get('/recordings').then(async rows=>{for(const r of rows){const opt=new Option(r.name,r.id);opt.dataset.type=r.type;record.add(opt);names.set(r.id,r.name)}
- if(rows.length){await loadSaved();return browse()}byId('status').textContent='No promoted recordings.'}).catch(err);
-</script></html>
+ if(rows.length){record.dispatchEvent(new Event('recording-selected'));await loadSaved();return browse()}byId('status').textContent='No promoted recordings.'}).catch(err);
+</script><script src="/filming-dates.js"></script></html>

@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from staging import ingest
 import catalog
 import sightings
+import filming_dates
 from snapshot import backup
 from reader import serve
 
@@ -26,6 +27,7 @@ def main():
                 "backup":backup,"related":catalog.related,"forget":catalog.forget,"event":catalog.event}
     commands.update({"sightings": sightings.candidates, "review-sighting": sightings.review,
                      "sighting-references": sightings.references})
+    commands.update({"filming-dates": filming_dates.read, "review-month": filming_dates.review})
     return commands[action](root,*args)
 
 

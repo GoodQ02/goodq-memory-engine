@@ -52,6 +52,15 @@ def serve(root, port="0", *, review_enabled=False):
                     value=catalog.timeline(root,params["id"][0])
                 elif path=="/filming-dates":
                     value={**filming_dates.read(root,params["id"][0]), "can_review":review_enabled}
+                elif path=="/find-month":
+                    try:
+                        value=filming_dates.search_month(root,params["q"][0])
+                    except ValueError:
+                        return self.send_error(400,"Use a month and year")
+                elif path=="/month-views":
+                    value={"views":filming_dates.views(root), "can_save":review_enabled}
+                elif path=="/open-month-view":
+                    value=filming_dates.open_view(root,params["key"][0])
                 elif path=="/sightings":
                     value=sightings.candidates(root,params["id"][0])
                 elif path=="/sighting-references":
@@ -84,7 +93,7 @@ def serve(root, port="0", *, review_enabled=False):
             if (not review_enabled or self.headers.get("Host") != host
                     or self.headers.get("Origin") != "http://" + host):
                 return self.send_error(403)
-            if self.path not in ("/review-sighting","/review-month","/clear-month"):
+            if self.path not in ("/review-sighting","/review-month","/clear-month","/save-month-view"):
                 return self.send_error(404)
             if self.headers.get_content_type() != "application/json":
                 return self.send_error(415)
@@ -95,6 +104,8 @@ def serve(root, port="0", *, review_enabled=False):
                 item=json.loads(self.rfile.read(size))
                 if self.path == "/review-sighting":
                     result=sightings.review(root,item["reference"],item["candidate"],item["decision"])
+                elif self.path == "/save-month-view":
+                    result=filming_dates.save_view(root,item["query"])
                 else:
                     result=filming_dates.review(root,item["recording"],item["spoken_id"],item["spoken_date"],
                                                 item["overlay_id"],item["overlay_date"],remove=self.path=="/clear-month")

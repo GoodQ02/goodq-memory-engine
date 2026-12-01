@@ -55,6 +55,9 @@ fn main() -> Result<()> {
         );
         println!("  sighting-references LIB | serve-review LIB [PORT]");
         println!(
+            "  find-month|save-month-view LIB MONTH | month-views LIB | open-month-view LIB YYYY-MM"
+        );
+        println!(
             "  filming-dates LIB JOB | review-month LIB JOB SPEECH_ID SPOKEN_DATE OCR_ID OVERLAY_DATE"
         );
         return Ok(());
@@ -94,6 +97,10 @@ fn main() -> Result<()> {
             | "sighting-references"
             | "serve-review"
             | "filming-dates"
+            | "find-month"
+            | "save-month-view"
+            | "month-views"
+            | "open-month-view"
             | "review-month"
     ) {
         let dir = tempfile::tempdir()?;

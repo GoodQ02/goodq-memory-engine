@@ -19,11 +19,15 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 #candidates{max-height:38vh;overflow:auto;padding-left:1.5rem}#candidates li{margin:.4rem 0}
 #date-panel{margin-top:1rem}#date-panel summary{cursor:pointer;font-weight:600}
 #date-panel button{margin:.2rem .3rem .2rem 0}#date-panel label{margin-top:.8rem}
+#view-links a{display:inline-block;color:#c2e3ff;margin:.2rem .8rem .2rem 0}
 @media(max-width:800px){main{grid-template-columns:1fr}#hits{max-height:30vh}}
 </style>
 <header><h1>GoodQ</h1><span>Recording library</span></header>
 <main><section><label for="record">Recording</label><select id="record"></select>
+<label for="search-kind">Search library by</label><select id="search-kind"><option value="text">Evidence text</option><option value="month">Reviewed filming month</option></select>
 <label for="query">Search promoted evidence</label><form><input id="query" type="search" placeholder="Spoken words or visible text"><button>Search</button></form>
+<button id="save-view" hidden>Save view</button>
+<nav id="view-links" aria-label="Saved month views" hidden><strong>Saved month views</strong><div></div></nav>
 <details id="date-panel"><summary>Filming dates</summary>
 <div id="saved-dates"></div><div id="date-sources"></div><p id="date-status" role="status"></p></details>
 <p id="status" role="status"></p><ol id="hits" aria-label="Evidence"></ol></section>
@@ -39,6 +43,8 @@ const byId=id=>document.getElementById(id), player=byId('video'), record=byId('r
 let serial=0, request=0, pendingMedia=null;
 let reference=null,selected=null,comparison=0,canReview=false,visibleBox=null;
 const names=new Map();
+const searchKind=byId('search-kind'),query=byId('query'),saveView=byId('save-view');
+let monthResult=null,monthViews=[],canSaveViews=false;
 function time(t){return new Date(Math.max(0,t)*1000).toISOString().slice(11,23)}
 async function get(path){const r=await fetch(path);if(!r.ok)throw Error('Evidence could not be loaded.');return r.json()}
 function err(e){byId('status').textContent=e.message}
@@ -131,13 +137,74 @@ async function compare(row){
 byId('compare').onclick=()=>compare(selected).catch(err);
 byId('saved').onchange=async()=>{const row=byId('saved').selectedOptions[0].row;
  if(row){try{await show(row,null,true);await compare(row)}catch(e){err(e)}}};
-async function browse(){const n=++request;const q=byId('query').value.trim();
+function setKind(kind){
+ searchKind.value=kind;
+ document.querySelector('label[for=query]').textContent=kind==='month'?'Month and year':'Search promoted evidence';
+ query.placeholder=kind==='month'?'June 1994':'Spoken words or visible text';
+}
+async function loadViews(){
+ const data=await get('/month-views');monthViews=data.views;canSaveViews=data.can_save;
+ const nav=byId('view-links'),links=nav.querySelector('div');links.replaceChildren();
+ for(const view of monthViews){
+   const a=document.createElement('a');a.textContent=view.label;a.href='?month-view='+encodeURIComponent(view.key);
+   links.append(a);
+ }
+ nav.hidden=monthViews.length===0;
+}
+function renderMonth(data){
+ monthResult=data;hits.replaceChildren();
+ const count=new Set(data.results.map(r=>r.recording)).size;
+ byId('status').textContent=data.label+' · '+count+' reviewed recording'+(count===1?'':'s');
+ for(const row of data.results){
+   const li=document.createElement('li'),heading=document.createElement('strong'),meta=document.createElement('span');
+   heading.textContent=names.get(row.recording)||row.recording;
+   meta.className='meta';meta.textContent=data.label+' · Day unresolved';li.append(heading,meta);
+   for(const [title,source] of [['Spoken',row.spoken],['On screen',row.on_screen]]){
+     const b=document.createElement('button');b.textContent=title+' · '+source.date+' · '+time(source.start);
+     b.onclick=()=>show(source,b).catch(err);li.append(b);
+   }
+   hits.append(li);
+ }
+ saveView.hidden=!canSaveViews||monthViews.some(v=>v.key===data.key);
+}
+async function browse(viewKey=null){
+ const n=++request,q=query.value.trim();monthResult=null;saveView.hidden=true;
+ if(searchKind.value==='month'){
+   hits.replaceChildren();
+   if(!q&&!viewKey){byId('status').textContent='Enter a month and year.';return}
+   const url=viewKey?'/open-month-view?key='+encodeURIComponent(viewKey):'/find-month?q='+encodeURIComponent(q);
+   const r=await fetch(url);
+   if(n!==request)return;
+   if(!r.ok){byId('status').textContent=r.status===400?'Enter a month and year, such as June 1994.':'Month view unavailable.';return}
+   const data=await r.json();if(n!==request)return;
+   if(viewKey)query.value=data.label;
+   renderMonth(data);return;
+ }
  const rows=await get(q?'/find?q='+encodeURIComponent(q):'/timeline?id='+encodeURIComponent(record.value));
  if(request===n)render(rows)}
+saveView.onclick=async()=>{
+ const view=monthResult;if(!view)return;saveView.disabled=true;
+ try{
+   const r=await fetch('/save-month-view',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:view.key})});
+   if(!r.ok)throw Error('Month view could not be saved.');
+   await loadViews();if(monthResult===view)renderMonth(view);
+ }catch(e){err(e)}finally{saveView.disabled=false}
+};
+function leaveView(){if(location.search)history.replaceState(null,'',location.pathname)}
+searchKind.onchange=()=>{leaveView();setKind(searchKind.value);query.value='';browse().catch(err)};
+query.oninput=()=>{++request;saveView.hidden=true;monthResult=null};
+document.addEventListener('filming-review-changed',()=>{
+ if(monthResult)browse(new URLSearchParams(location.search).get('month-view')).catch(err);
+});
 record.onchange=()=>{closeComparison();byId('compare').hidden=true;++serial;if(pendingMedia)pendingMedia.abort();player.pause();player.removeAttribute('src');
  player.load();player.hidden=true;byId('document').hidden=true;byId('frame').closest('figure').hidden=true;
- byId('chosen').textContent='';byId('query').value='';browse().catch(err)};
-document.querySelector('form').onsubmit=e=>{e.preventDefault();browse().catch(err)};
+ byId('chosen').textContent='';leaveView();setKind('text');query.value='';browse().catch(err)};
+document.querySelector('form').onsubmit=e=>{e.preventDefault();leaveView();browse().catch(err)};
 get('/recordings').then(async rows=>{for(const r of rows){const opt=new Option(r.name,r.id);opt.dataset.type=r.type;record.add(opt);names.set(r.id,r.name)}
- if(rows.length){record.dispatchEvent(new Event('recording-selected'));await loadSaved();return browse()}byId('status').textContent='No promoted recordings.'}).catch(err);
+ await loadViews();
+ const key=new URLSearchParams(location.search).get('month-view');
+ if(rows.length){record.dispatchEvent(new Event('recording-selected'));await loadSaved()}
+ if(key){setKind('month');return browse(key)}
+ if(rows.length)return browse();
+ byId('status').textContent='No promoted recordings.'}).catch(err);
 </script><script src="/filming-dates.js"></script></html>

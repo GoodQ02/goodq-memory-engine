@@ -40,6 +40,7 @@
       body:JSON.stringify({recording, spoken_id:spoken.row.id, spoken_date:spoken.date,
         overlay_id:overlay.row.id, overlay_date:overlay.date})});
     if (!r.ok) throw Error('The filming date decision could not be saved.');
+    document.dispatchEvent(new Event('filming-review-changed'));
     if (record.value === recording) await refresh();
   }
   async function refresh() {

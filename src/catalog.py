@@ -51,6 +51,12 @@ def connect(root, write=False):
                 year INTEGER NOT NULL CHECK(year BETWEEN 1 AND 9999),
                 month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
                 PRIMARY KEY(recording,spoken_id,spoken_date,overlay_id,overlay_date))""")
+            db.execute("""CREATE INDEX IF NOT EXISTS reviewed_month_lookup
+                          ON filming_month_reviews(year,month,recording)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS saved_month_views(
+                year INTEGER NOT NULL CHECK(year BETWEEN 1 AND 9999),
+                month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+                PRIMARY KEY(year,month))""")
             db.execute("""CREATE TABLE IF NOT EXISTS sighting_reviews(
                 reference TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
                 candidate TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,

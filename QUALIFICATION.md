@@ -27,6 +27,10 @@ Two fourteen-second audio excerpts from the same White House addresses independe
 - AMI Meeting Corpus, EN2002d excerpt and manual words, CC BY 4.0. Reference RTTM from BUT Speech@FIT AMI-diarization-setup, Apache-2.0. [Excerpt, references and attribution](https://github.com/NVIDIA/NeMo-Speech.cpp/tree/v0.3.0/test_files/diar)
 - White House weekly addresses, Executive Office of the President, U.S. public domain. [March 14 recording](https://commons.wikimedia.org/wiki/File:2009-03-14_President_Obama%27s_Weekly_Address.ogv) · [November 28 recording](https://commons.wikimedia.org/wiki/File:2009-11-28_President_Obama%27s_Weekly_Address.ogv)
 
+## Saved filming-month views
+
+The library-wide reviewed-month test uses four original CC0 recordings. In the reader, a June 1994 search initially returned one reviewed recording. After saving the view and closing the application, a second June recording received a month-only decision. Reopening the saved view returned both recordings. A reviewed July recording and an unreviewed recording mentioning June stayed out. All four citation buttons played their respective sources and both overlay frames matched independent decodes. The reviewed days remained unset. `tests/month_view_fixtures.py` extends the original reviewed June fixture and `tests/month_view_reader.py` exercises the saved view.
+
 ## Open release gates
 
 Speech under music, missed short speakers, independently labeled scene/event and object-track quality, full-feature cold and warm performance against the previous system, existing production-store migration and fresh installation on a second disconnected Windows host remain open. Exact logical removal was tested against a restored disposable library using the source SHA and recording ID. It removed its catalog entries and job artifacts while preserving the independent original library and source movie.

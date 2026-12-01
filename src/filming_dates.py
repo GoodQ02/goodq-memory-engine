@@ -52,19 +52,77 @@ def state(db, recording):
 
 
 def saved_decisions(db, recording):
+    return [item for _, item in _matching_decisions(db, "r.recording=?", (recording,))]
+
+
+def _matching_decisions(db, condition, args):
     # Older catalogs can be opened read-only before their first review.
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='filming_month_reviews'").fetchone():
-        return []
-    decisions = []
-    for row in db.execute("""SELECT r.* FROM filming_month_reviews r JOIN published p ON r.recording=p.id
-                             WHERE r.recording=? ORDER BY spoken_id,spoken_date,overlay_id,overlay_date""", (recording,)):
+        return
+    for row in db.execute(f"""SELECT r.* FROM filming_month_reviews r JOIN published p ON r.recording=p.id
+                            WHERE {condition} ORDER BY p.path COLLATE NOCASE,r.recording,
+                            spoken_id,spoken_date,overlay_id,overlay_date""", args):
         sources = []
         for key, value in (("spoken_id","spoken_date"), ("overlay_id","overlay_date")):
             original = db.execute(catalog.SELECT + " WHERE e.id=?", (row[key],)).fetchone()
             sources.append(candidate(original, [row[value]]))
-        decisions.append(decision(sources[0], row["spoken_date"], sources[1], row["overlay_date"],
-                                  row["year"], row["month"]))
-    return decisions
+        yield row["recording"], decision(sources[0], row["spoken_date"], sources[1], row["overlay_date"],
+                                         row["year"], row["month"])
+
+
+def _month(query):
+    if not isinstance(query, str):
+        raise ValueError("expected a filming month")
+    query = query.strip()
+    iso = re.fullmatch(r"([0-9]{4})-([0-9]{2})", query)
+    if iso:
+        year, month = map(int, iso.groups())
+    else:
+        named = re.fullmatch(r"([A-Za-z]+)\s+([0-9]{4})", query)
+        if not named:
+            raise ValueError("use a month and year, for example June 1994")
+        year, month = int(named[2]), MONTHS.get(named[1].lower(), 0)
+    if not (1 <= year <= 9999 and 1 <= month <= 12):
+        raise ValueError("invalid filming month")
+    return year, month
+
+
+def _view(year, month):
+    return {"key":f"{year:04d}-{month:02d}", "label":f"{calendar.month_name[month]} {year:04d}"}
+
+
+def _has_views(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saved_month_views'").fetchone()
+
+
+def views(root):
+    with closing(catalog.connect(root)) as db:
+        if not _has_views(db):
+            return []
+        return [_view(*row) for row in db.execute("SELECT year,month FROM saved_month_views ORDER BY year,month")]
+
+
+def save_view(root, query):
+    year, month = _month(query)
+    with closing(catalog.connect(root, True)) as db, db:
+        db.execute("INSERT OR IGNORE INTO saved_month_views(year,month) VALUES(?,?)", (year,month))
+    return _view(year, month)
+
+
+def search_month(root, query, *, saved=False):
+    year, month = _month(query)
+    with closing(catalog.connect(root)) as db, db:
+        db.execute("BEGIN")
+        if saved and (not _has_views(db) or not db.execute(
+                "SELECT 1 FROM saved_month_views WHERE year=? AND month=?", (year,month)).fetchone()):
+            raise ValueError("unknown saved month view")
+        results = [{"recording":key, **item} for key,item in
+                   _matching_decisions(db, "r.year=? AND r.month=?", (year,month))]
+        return {**_view(year,month), "results":results}
+
+
+def open_view(root, key):
+    return search_month(root, key, saved=True)
 
 
 def decision(spoken, spoken_date, overlay, overlay_date, year, month):

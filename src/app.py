@@ -28,6 +28,8 @@ def main():
     commands.update({"sightings": sightings.candidates, "review-sighting": sightings.review,
                      "sighting-references": sightings.references})
     commands.update({"filming-dates": filming_dates.read, "review-month": filming_dates.review})
+    commands.update({"find-month":filming_dates.search_month, "save-month-view":filming_dates.save_view,
+                     "month-views":filming_dates.views, "open-month-view":filming_dates.open_view})
     return commands[action](root,*args)
 
 

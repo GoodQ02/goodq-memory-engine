@@ -3,6 +3,7 @@
 <title>GoodQ · Recording library</title>
 <style>
 :root{color-scheme:dark;font-family:"Segoe UI",system-ui,sans-serif;background:#11171a;color:#f0f4ef}
+[hidden]{display:none!important}
 *{box-sizing:border-box}body{margin:0}header,main{max-width:1240px;margin:auto;padding:1.5rem}
 header{border-bottom:1px solid #455053;display:flex;align-items:baseline;gap:1.5rem}h1{font-size:1.6rem;margin:0}
 main{display:grid;grid-template-columns:minmax(18rem,2fr) minmax(22rem,3fr);gap:2rem}label{display:block;margin-bottom:.4rem}
@@ -13,6 +14,9 @@ button:hover,button[aria-pressed=true]{background:#354644}button:focus-visible,s
 #hits button:hover,#hits button[aria-pressed=true]{background:#293639}.meta{font-size:.78rem;color:#d4c19f;display:block;margin-bottom:.24rem}
 video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max-height:52vh}figure{margin:1rem 0}figcaption{padding:.45rem 0}
 #status{min-height:1.3em;color:#c2cdce}#chosen{line-height:1.5}button[disabled]{opacity:.5}
+.picture{position:relative;display:inline-block;max-width:100%}.picture img{display:block}
+#box{position:absolute;border:3px solid white;box-shadow:0 0 0 2px black;pointer-events:none;box-sizing:border-box}
+#candidates{max-height:38vh;overflow:auto;padding-left:1.5rem}#candidates li{margin:.4rem 0}
 @media(max-width:800px){main{grid-template-columns:1fr}#hits{max-height:30vh}}
 </style>
 <header><h1>GoodQ</h1><span>Recording library</span></header>
@@ -21,14 +25,23 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 <p id="status" role="status"></p><ol id="hits" aria-label="Evidence"></ol></section>
 <section><video id="video" controls preload="metadata" aria-label="Source recording"></video>
 <a id="document" hidden target="_blank" rel="noopener">Open source document</a>
-<p id="chosen" aria-live="polite"></p><figure hidden><figcaption>Saved source frame</figcaption><img id="frame" alt="Frame used for this observation"></figure></section></main>
+<p id="chosen" aria-live="polite"></p><figure hidden><figcaption>Saved source frame</figcaption><span class="picture"><img id="frame" alt="Frame used for this observation"><span hidden id="box"></span></span></figure>
+<button hidden id="compare">Find this object in other recordings</button>
+<label id="saved-label" hidden>Reviewed references<select id="saved"></select></label>
+<section hidden id="sightings"><h2>Object sightings</h2><button id="anchor"></button>
+<p id="sighting-status" role="status"></p><ol id="candidates"></ol></section></section></main>
 <script>
 const byId=id=>document.getElementById(id), player=byId('video'), record=byId('record'), hits=byId('hits');
 let serial=0, request=0, pendingMedia=null;
+let reference=null,selected=null,comparison=0,canReview=false,visibleBox=null;
+const names=new Map();
 function time(t){return new Date(Math.max(0,t)*1000).toISOString().slice(11,23)}
 async function get(path){const r=await fetch(path);if(!r.ok)throw Error('Evidence could not be loaded.');return r.json()}
 function err(e){byId('status').textContent=e.message}
-async function show(row,button){
+async function show(row,button,withinComparison=false){
+ selected=row;
+ if(!withinComparison)closeComparison();
+ byId('compare').hidden=withinComparison||row.kind!=='object';
  const n=++serial;record.value=row.recording;player.pause();
  if(pendingMedia)pendingMedia.abort();
  for(const b of hits.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
@@ -38,7 +51,9 @@ async function show(row,button){
  player.hidden=kind==='document'||kind==='image';
  const link=byId('document');link.hidden=kind!=='document';link.href=target+'#page='+(row.detail.page||1);
  const img=byId('frame');img.closest('figure').hidden=!row.detail.frame_id;
+ visibleBox=row.kind==='object'?row.detail.bbox:null;byId('box').hidden=true;
  if(row.detail.frame_id)img.src='/frame?id='+encodeURIComponent(row.recording)+'&frame='+row.detail.frame_id;
+ if(img.complete&&img.naturalWidth)drawBox();
  if(player.hidden)return;
  if(player.getAttribute('src')!==target)player.src=target;
  if(player.readyState<1){
@@ -57,13 +72,67 @@ function render(rows){hits.replaceChildren();byId('status').textContent=rows.len
  for(const r of rows){const li=document.createElement('li'),b=document.createElement('button'),m=document.createElement('span');
  m.className='meta';m.textContent=time(r.start)+' · '+r.kind+(r.reviewed?' · reviewed':'');
  b.append(m,document.createTextNode(r.text||'Open source evidence'));b.onclick=()=>show(r,b).catch(err);li.append(b);hits.append(li)}}
+function drawBox(){
+ const box=byId('box'),img=byId('frame');
+ if(!visibleBox||!img.naturalWidth){box.hidden=true;return}
+ const [x,y,right,bottom]=visibleBox;
+ for(const [key,v] of Object.entries({left:x/img.naturalWidth,top:y/img.naturalHeight,
+   width:(right-x)/img.naturalWidth,height:(bottom-y)/img.naturalHeight}))box.style[key]=100*v+'%';
+ box.hidden=false;
+}
+byId('frame').onload=drawBox;
+function closeComparison(){++comparison;reference=null;byId('sightings').hidden=true}
+function label(row){return names.get(row.recording)+' · '+time(row.start)+' · '+row.text}
+let savedRequest=0;
+async function loadSaved(){
+ const n=++savedRequest,result=await get('/sighting-references');
+ if(n!==savedRequest)return;
+ canReview=result.can_review;
+ const saved=byId('saved');saved.replaceChildren(new Option('Select a reference',''));
+ for(const r of result.items){const option=new Option(label(r),r.id);option.row=r;saved.add(option)}
+ if(reference)saved.value=reference.id;
+ byId('saved-label').hidden=!result.items.length;
+}
+async function compare(row){
+ const n=++comparison;reference=row;byId('compare').hidden=true;byId('sightings').hidden=false;
+ byId('anchor').textContent='Reference · '+label(row);
+ byId('anchor').onclick=()=>show(row,null,true).catch(err);
+ const list=byId('candidates'),status=byId('sighting-status');list.replaceChildren();status.textContent='Comparing object crops…';
+ const rows=await get('/sightings?id='+encodeURIComponent(row.id));
+ if(n!==comparison)return;
+ status.textContent=rows.length+' candidate observations';
+ for(const item of rows){
+   const li=document.createElement('li'),open=document.createElement('button'),state=document.createElement('span');
+   open.textContent=label(item);open.onclick=()=>show(item,null,true).catch(err);
+   state.textContent=' · '+item.decision;li.append(open,state);
+   if(canReview){
+     for(const [title,decision] of [['Confirm','confirmed'],['Reject','rejected'],['Clear','candidate']]){
+       const action=document.createElement('button');action.textContent=title;
+       action.onclick=async()=>{
+         const actions=li.querySelectorAll('button');
+         for(const b of actions)b.disabled=true;
+         try{
+           const r=await fetch('/review-sighting',{method:'POST',headers:{'Content-Type':'application/json'},
+             body:JSON.stringify({reference:row.id,candidate:item.id,decision})});
+           if(!r.ok)throw Error('Review could not be saved.');
+           state.textContent=' · '+(await r.json()).decision;await loadSaved();
+         }catch(e){err(e)}finally{for(const b of actions)b.disabled=false}
+       };li.append(action);
+     }
+   }
+   list.append(li);
+ }
+}
+byId('compare').onclick=()=>compare(selected).catch(err);
+byId('saved').onchange=async()=>{const row=byId('saved').selectedOptions[0].row;
+ if(row){try{await show(row,null,true);await compare(row)}catch(e){err(e)}}};
 async function browse(){const n=++request;const q=byId('query').value.trim();
  const rows=await get(q?'/find?q='+encodeURIComponent(q):'/timeline?id='+encodeURIComponent(record.value));
  if(request===n)render(rows)}
-record.onchange=()=>{++serial;if(pendingMedia)pendingMedia.abort();player.pause();player.removeAttribute('src');
+record.onchange=()=>{closeComparison();byId('compare').hidden=true;++serial;if(pendingMedia)pendingMedia.abort();player.pause();player.removeAttribute('src');
  player.load();player.hidden=true;byId('document').hidden=true;byId('frame').closest('figure').hidden=true;
  byId('chosen').textContent='';byId('query').value='';browse().catch(err)};
 document.querySelector('form').onsubmit=e=>{e.preventDefault();browse().catch(err)};
-get('/recordings').then(rows=>{for(const r of rows){const opt=new Option(r.name,r.id);opt.dataset.type=r.type;record.add(opt)}
- if(rows.length)return browse();byId('status').textContent='No promoted recordings.'}).catch(err);
+get('/recordings').then(async rows=>{for(const r of rows){const opt=new Option(r.name,r.id);opt.dataset.type=r.type;record.add(opt);names.set(r.id,r.name)}
+ if(rows.length){await loadSaved();return browse()}byId('status').textContent='No promoted recordings.'}).catch(err);
 </script></html>

@@ -42,6 +42,11 @@ def connect(root, write=False):
             raise ValueError("unrecognized library")
         if write:
             db.execute("CREATE TABLE IF NOT EXISTS withdrawn(recording TEXT PRIMARY KEY REFERENCES recordings(id))")
+            db.execute("""CREATE TABLE IF NOT EXISTS sighting_reviews(
+                reference TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+                candidate TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+                decision TEXT NOT NULL CHECK(decision IN ('confirmed','rejected')),
+                PRIMARY KEY(reference,candidate))""")
         hidden=db.execute("SELECT 1 FROM sqlite_master WHERE name='withdrawn' AND type='table'").fetchone()
         where=" WHERE id NOT IN (SELECT recording FROM withdrawn)" if hidden else ""
         db.execute("CREATE TEMP VIEW published AS SELECT * FROM recordings"+where)
@@ -273,6 +278,17 @@ def matches(root,id_):
         return sorted(ranked,key=lambda r:-r["similarity"])[:20]
 
 
+def sighting_reviews(db, where="", args=()):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='sighting_reviews'").fetchone():
+        return []
+    return db.execute("""
+        SELECT s.reference, s.candidate, s.decision
+        FROM sighting_reviews s
+        JOIN evidence a ON a.id=s.reference JOIN published pa ON pa.id=a.recording
+        JOIN evidence b ON b.id=s.candidate JOIN published pb ON pb.id=b.recording
+    """ + where + " ORDER BY s.reference,s.candidate", args).fetchall()
+
+
 def export(root,key):
     with closing(connect(root)) as db:
         row=db.execute("SELECT id,sha,duration,media FROM published WHERE id=?",(key,)).fetchone()
@@ -281,7 +297,9 @@ def export(root,key):
         labels=[dict(r) for r in db.execute("""SELECT a.id AS evidence,p.id AS person,p.name
             FROM assignments a JOIN people p ON p.id=a.person JOIN evidence e ON e.id=a.id
             WHERE e.recording=?""",(key,))]
-    return {"schema":1,"recording":dict(row),"timeline":timeline(root,key),"reviewed_people":labels}
+        sightings = [dict(pair) for pair in sighting_reviews(db, " WHERE a.recording=? OR b.recording=?", (key,key))]
+    return {"schema":1,"recording":dict(row),"timeline":timeline(root,key),"reviewed_people":labels,
+            "sighting_reviews":sightings}
 
 
 def withdraw(root,key):

@@ -22,6 +22,7 @@ Open the printed loopback address. Ingest writes checksummed artifacts under a c
 | Record an event | `event LIB "event title" EVIDENCE_ID ...` links an owner-reviewed event to its source intervals |
 | Review face candidates | `matches LIB FACE`, `person LIB NAME`, `assign LIB FACE PERSON_ID`, `assign LIB FACE unknown` |
 | Reopen reviewed identities | `people LIB`, `appearances LIB PERSON_ID` |
+| Compare a detected object across recordings | `sightings LIB OBJECT_ID`, `review-sighting LIB OBJECT_ID CANDIDATE_ID confirmed\|rejected\|candidate`, `sighting-references LIB` |
 | Move source media | `relink LIB JOB NEW_SOURCE_PATH` verifies the content hash |
 | Export or back up | `export LIB JOB` writes JSON to stdout. `backup LIB NEW_DIRECTORY` creates a directly usable library with all promoted and withdrawn evidence and owner edits. Copy source recordings separately. |
 | Withdraw a recording | `withdraw LIB JOB` hides it from search and playback. Promoting the job again restores visibility. |
@@ -64,6 +65,8 @@ To assemble a relocatable worker offline, run `scripts/build_worker.py KIND --py
 For a permanent workstation installation, create `goodq.local.json` next to the executable. It maps the path variables in the table to local filenames or directories. Relative values resolve from the executable. Process environment settings take precedence. Keep this machine-local configuration separate from the redistributable application.
 
 For video, the multimodal profile also associates same-class object boxes across adjacent sampled frames within the same visual shot. Each track lists its constituent observations. Motion and identity between samples are uncertain.
+
+To review cross-recording object sightings, run `goodq.exe serve-review LIB`. Open a detected object in the timeline and select **Find this object in other recordings**. Open a candidate to inspect the outlined box and play its source. **Confirm**, **Reject** and **Clear** save your decision about that pair. Use **Reviewed references** to revisit it after reopening. The standard `serve` reader can replay saved decisions. Ranking compares the colors and their arrangement inside detected boxes of the same original class. It can miss an object outside the sampled frames or when its appearance changes. Existing rebuild libraries use their saved source frames and the configured OCR worker for comparison.
 
 Run `cargo test --locked --offline`, then `python tests/generated_ocr.py --cli target/release/goodq.exe` and `python tests/test_library.py target/release/goodq.exe` with the workers configured. The fixture generator uses an FFmpeg build with Flite, drawtext and libx264. The tests create an original movie, exercise a failed stage and retry, compare exact decoded pixels, reopen, correct, withdraw, restore and back up the library. See [public fixture results](QUALIFICATION.md) for measurements on independent recordings.
 

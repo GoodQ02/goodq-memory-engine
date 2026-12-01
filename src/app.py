@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from staging import ingest
 import catalog
+import sightings
 from snapshot import backup
 from reader import serve
 
@@ -14,6 +15,8 @@ def main():
     root = Path(path).resolve()
     if action == "ingest":
         return ingest(exe,root,*args)
+    if action == "serve-review":
+        return serve(root,*args,review_enabled=True)
     commands = {"promote":catalog.promote,"find":catalog.find,"timeline":catalog.timeline,
                 "recordings":catalog.recordings,"correct":catalog.correct,"reindex":catalog.reindex,
                 "relink":catalog.relink,"similar":catalog.similar,"sounds":lambda r,q:catalog.similar(r,q,True),
@@ -21,6 +24,8 @@ def main():
                 "appearances":catalog.appearances,"matches":catalog.matches,"export":catalog.export,
                 "withdraw":catalog.withdraw,"semantic":catalog.semantic,"ask":catalog.ask,
                 "backup":backup,"related":catalog.related,"forget":catalog.forget,"event":catalog.event}
+    commands.update({"sightings": sightings.candidates, "review-sighting": sightings.review,
+                     "sighting-references": sightings.references})
     return commands[action](root,*args)
 
 

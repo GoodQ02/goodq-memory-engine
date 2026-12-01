@@ -50,6 +50,10 @@ fn main() -> Result<()> {
     let usage = "goodq COMMAND LIBRARY [arguments]\n  ingest LIB FILE | promote LIB JOB | recordings LIB | timeline LIB JOB\n  find|similar|semantic|sounds|ask LIB QUERY | serve LIB [PORT]\n  correct LIB ID TEXT | reindex LIB | relink LIB JOB FILE | withdraw|export LIB JOB | backup LIB NEW_FOLDER | related LIB ID | forget LIB JOB SOURCE_SHA256\n  person LIB NAME | people LIB | assign LIB FACE PERSON|unknown | appearances LIB PERSON | matches LIB FACE_OR_VOICE | event LIB TITLE EVIDENCE...\n  import OCR.sqlite VIDEO [MS...] | frames OCR.sqlite | search OCR.sqlite TEXT | open OCR.sqlite FRAME_ID OUTPUT.png";
     if args == ["--help"] || args == ["-h"] {
         println!("{usage}");
+        println!(
+            "  sightings LIB OBJECT | review-sighting LIB OBJECT CANDIDATE confirmed|rejected|candidate"
+        );
+        println!("  sighting-references LIB | serve-review LIB [PORT]");
         return Ok(());
     }
     let [action, library, rest @ ..] = args.as_slice() else {
@@ -82,6 +86,10 @@ fn main() -> Result<()> {
             | "related"
             | "forget"
             | "event"
+            | "sightings"
+            | "review-sighting"
+            | "sighting-references"
+            | "serve-review"
     ) {
         let dir = tempfile::tempdir()?;
         for (name, data) in [
@@ -96,6 +104,8 @@ fn main() -> Result<()> {
             ("snapshot.py", include_str!("snapshot.py")),
             ("voice.py", include_str!("voice.py")),
             ("tracks.py", include_str!("tracks.py")),
+            ("sightings.py", include_str!("sightings.py")),
+            ("object_appearance.py", include_str!("object_appearance.py")),
         ] {
             fs::write(dir.path().join(name), data)?;
         }

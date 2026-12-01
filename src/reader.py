@@ -1,4 +1,4 @@
-"""Read-only loopback reader. Only promoted recording IDs can open media."""
+"""Loopback reader with an opt-in, same-origin sighting review operation."""
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
@@ -8,13 +8,15 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import threading
 from urllib.parse import urlsplit,parse_qs
 import catalog
+import sightings
 from staging import job_dir
 
 
-def serve(root, port="0"):
+def serve(root, port="0", *, review_enabled=False):
     cache = {}
     guard = threading.Lock()
     class Handler(BaseHTTPRequestHandler):
@@ -45,6 +47,10 @@ def serve(root, port="0"):
                     value=catalog.find(root,params["q"][0])
                 elif path=="/timeline":
                     value=catalog.timeline(root,params["id"][0])
+                elif path=="/sightings":
+                    value=sightings.candidates(root,params["id"][0])
+                elif path=="/sighting-references":
+                    value={"items":sightings.references(root),"can_review":review_enabled}
                 elif path=="/source":
                     return self.source(params["id"][0])
                 elif path=="/frame":
@@ -65,6 +71,29 @@ def serve(root, port="0"):
                 pass
             except (KeyError,ValueError,TypeError,FileNotFoundError,sqlite3.Error):
                 self.send_error(404,"Evidence unavailable")
+            except subprocess.CalledProcessError:
+                self.send_error(503,"Object crop comparison unavailable")
+
+        def do_POST(self):
+            host=f"127.0.0.1:{self.server.server_port}"
+            if (not review_enabled or self.headers.get("Host") != host
+                    or self.headers.get("Origin") != "http://" + host):
+                return self.send_error(403)
+            if self.path != "/review-sighting":
+                return self.send_error(404)
+            if self.headers.get_content_type() != "application/json":
+                return self.send_error(415)
+            try:
+                size=int(self.headers.get("Content-Length","0"))
+                if not 0 < size <= 2048:
+                    return self.send_error(413)
+                item=json.loads(self.rfile.read(size))
+                result=sightings.review(root,item["reference"],item["candidate"],item["decision"])
+                self.send(json.dumps(result).encode(),"application/json")
+            except (ValueError,KeyError,TypeError):
+                self.send_error(400,"Invalid sighting review")
+            except sqlite3.Error:
+                self.send_error(503,"Review could not be saved")
 
         def source(self,key):
             with closing(catalog.connect(root)) as db:

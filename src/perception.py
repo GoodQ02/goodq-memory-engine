@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from inference import LOCK, model
+from object_appearance import describe
 import cv2
 import numpy as np
 
@@ -58,6 +59,8 @@ def run(path):
         for key,png in db.execute("SELECT id,png FROM frames ORDER BY id"):
             im = cv2.imdecode(np.frombuffer(png,np.uint8),cv2.IMREAD_COLOR)
             items = list(boxes(net,im,grid,strides))
+            for item in items:
+                item["appearance_v1"] = describe(im, item["bbox"])
             faces.setInputSize((im.shape[1],im.shape[0]))
             _, detected = faces.detect(im)
             for face in [] if detected is None else detected:

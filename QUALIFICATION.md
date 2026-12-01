@@ -13,6 +13,8 @@ These measurements describe runs on a Windows workstation with a GeForce RTX 407
 
 Two sampled frames from the March address also show the same presenter, necktie and chair. The pipeline linked all three across 4.97 seconds. A fourth track mislabeled part of a flag as a tie. The object and track IDs preserve that error for inspection.
 
+Cross-recording object review used separate eight-second clips starting at 00:30 and 01:05 in the March 14 address. The control was a visually different tie at 00:30 in the November 28 address. Starting from the March reference tie, the striped tie in the second clip ranked first among nine candidate observations. The same ranking was observed with newly indexed crops and with saved pixels from the previous rebuild. A reviewer confirmed one March observation and rejected one November observation. After restarting the reader, Chrome played both reviewed moments within one source frame of the selected sample. The detector also returned flag boxes labeled as ties. Candidate rank is not an identity decision. Run `tests/sightings.py EXE LIBRARY` and `tests/sightings_reader.py EXE LIBRARY` on the three clips named in the test. Both tests use disposable library backups.
+
 The film and subtitle scores can be reproduced with `tests/subtitle_comparison.py`. For speaker turns run `python tests/ami_comparison.py REFERENCE.rttm JOB/speakers.json`. User recordings are excluded from public qualification.
 
 ## Fixture sources and attribution

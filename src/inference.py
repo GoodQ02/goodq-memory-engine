@@ -112,6 +112,13 @@ def speech(path):
             "runtime": [faster_whisper.__version__, ctranslate2.__version__]}
 
 
+def projected_vector(output):
+    import torch
+    # Transformers 5 returns the projected features in the pooled output.
+    tensor = getattr(output, "pooler_output", output)
+    return torch.nn.functional.normalize(tensor.float(), dim=-1).cpu().tolist()
+
+
 def visual(path, query=False):
     import io
     from PIL import Image
@@ -126,7 +133,7 @@ def visual(path, query=False):
         batch = processor(return_tensors="pt", **kwargs).to(DEVICE)
         method = net.get_text_features if query else net.get_image_features
         with torch.inference_mode():
-            return torch.nn.functional.normalize(method(**batch).float(), dim=-1).cpu().tolist()
+            return projected_vector(method(**batch))
     if query:
         return encode(text=[str(path)], truncation=True)[0]
     rows = []
@@ -170,12 +177,10 @@ def sounds(path, query=False):
     root = model("clap_audio","GOODQ_SOUND_MODEL")
     processor = ClapProcessor.from_pretrained(root,local_files_only=True)
     net = ClapModel.from_pretrained(root,local_files_only=True,use_safetensors=False).eval().to(DEVICE)
-    def normalize(tensor):
-        return torch.nn.functional.normalize(tensor.float(),dim=-1).cpu().tolist()
     with torch.inference_mode():
         if query:
             tokens = processor(text=[str(path)],padding=True,return_tensors="pt").to(DEVICE)
-            return normalize(net.get_text_features(**tokens))[0]
+            return projected_vector(net.get_text_features(**tokens))[0]
         chunks = []
         with wave.open(str(path),"rb") as wav:
             rate = wav.getframerate()
@@ -184,9 +189,9 @@ def sounds(path, query=False):
             while raw := wav.readframes(rate*10):
                 samples = np.frombuffer(raw,dtype="<i2").astype(np.float32)/32768
                 end = wav.tell()/rate
-                inputs = processor(audios=[samples],sampling_rate=rate,return_tensors="pt").to(DEVICE)
+                inputs = processor.feature_extractor([samples],sampling_rate=rate,return_tensors="pt").to(DEVICE)
                 chunks.append({"start":end-len(samples)/rate,"end":end,"rms":float(np.sqrt(np.mean(samples**2))),
-                               "vector":normalize(net.get_audio_features(**inputs))[0]})
+                               "vector":projected_vector(net.get_audio_features(**inputs))[0]})
     return {"intervals":chunks,"revision":LOCK["clap_audio"]["revision"],"device":DEVICE}
 
 

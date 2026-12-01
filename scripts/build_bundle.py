@@ -26,8 +26,15 @@ def extract(path, destination, expected, skip_root=False):
                 shutil.copyfileobj(src, dst)
 
 
-def install_python(python_zip, sqlite_zip, folder):
-    extract(python_zip, folder, "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d")
+PYTHON_ARCHIVES = {
+    "3.10": "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d",
+    "3.13": "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
+    "3.14": "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159",
+}
+
+
+def install_python(python_zip, sqlite_zip, folder, version="3.10"):
+    extract(python_zip, folder, PYTHON_ARCHIVES[version])
     # The embedded CPython archive carries an older SQLite DLL.
     with sqlite_zip.open("rb") as stream:
         if hashlib.sha3_256(stream.read()).hexdigest() != "c2d09c8babb9399277055c057c97a53f1ffd7c5f11d0c1f2118ffdfa39f2daa4":

@@ -50,7 +50,7 @@ Set the following variables in the calling process. Model variables refer to unp
 | `GOODQ_DEVICE` | `cpu` (default) or `cuda` for Torch and CTranslate2. OCR, box detection and diarization run on CPU. |
 | `GOODQ_OCR_PYTHON`, `GOODQ_OCR_DET`, `GOODQ_OCR_REC` | PaddleOCR 3.7.0, PaddleX 3.7.2 and ONNX Runtime 1.23.2 with OpenCV. Use the PP-OCRv6 medium detector and recognizer ONNX directories. |
 | `GOODQ_ASR_PYTHON`, `GOODQ_ASR_MODEL` | faster-whisper 1.2.1 and CTranslate2 4.8.1. Default weights are Systran faster-whisper-medium. CUDA requires compatible cuBLAS and cuDNN DLLs. |
-| `GOODQ_VISION_PYTHON` | Tested with PyTorch 2.5.1 and Transformers 4.43.3 |
+| `GOODQ_VISION_PYTHON` | PyTorch 2.14.1+cu126, Transformers 5.25.0 and Pillow 13.0.0 |
 | `GOODQ_CLIP_MODEL`, `GOODQ_CAPTION_MODEL` | LAION CLIP ViT-L/14 DataComp.XL and Salesforce BLIP image-captioning-base |
 | `GOODQ_SOUND_MODEL`, `GOODQ_TEXT_MODEL` | LAION CLAP HTSAT unfused and sentence-transformers all-MiniLM-L6-v2 |
 | `GOODQ_OBJECT_MODEL`, `GOODQ_FACE_MODEL`, `GOODQ_FACE_EMBED` | OpenCV Zoo YOLOX, YuNet and SFace ONNX directories |
@@ -64,9 +64,22 @@ Standalone audio uses speech, anonymous local speaker turns and sound windows. I
 
 ## Worker setup
 
-The pinned vision stack is a development configuration. Its Torch, Transformers and Pillow versions have published advisories. Worker installer qualification remains open. [Worker distribution status](QUALIFICATION.md#source-branch-and-worker-distribution)
+Choose the 64-bit Windows builder interpreter and the matching embeddable archive for each worker.
 
-To assemble a relocatable worker offline, run `scripts/build_worker.py KIND --python-zip ARCHIVE --sqlite-zip sqlite-dll-win-x64-3540100.zip --wheels WHEEL_DIRECTORY --out NEW_DIRECTORY` with 64-bit CPython 3.10. Repeat `--wheels` for additional preloaded wheel directories. Supported worker names are `ocr`, `asr` and `vision`. The script installs only local wheels into the embedded runtime. For CUDA speech, make the compatible cuBLAS and cuDNN libraries available to the worker process. The tested Torch wheel contains these under `Lib/site-packages/torch/lib`.
+| Worker | Builder | Embeddable archive | Wheel selection |
+| --- | --- | --- | --- |
+| Vision | CPython 3.14 | `python-3.14.10-embed-amd64.zip` | [43 locked wheels](scripts/vision-requirements.txt) |
+| OCR | CPython 3.13 | `python-3.13.17-embed-amd64.zip` | [73 locked wheels](scripts/ocr-requirements.txt) |
+| ASR | CPython 3.10 | `python-3.10.11-embed-amd64.zip` | Direct pins in the worker builder |
+
+On a connected staging machine, use the matching Python interpreter to download the wheels. The vision lock selects the Windows CUDA 12.6 Torch wheel, which also runs on CPU.
+
+```powershell
+py -3.14 -m pip download --only-binary=:all: --require-hashes -r scripts/vision-requirements.txt --extra-index-url https://download.pytorch.org/whl/cu126 --dest vision-wheels
+py -3.13 -m pip download --only-binary=:all: --require-hashes -r scripts/ocr-requirements.txt --dest ocr-wheels
+```
+
+Transfer the wheels and archives to the offline build machine. Run `scripts/build_worker.py KIND --python-zip ARCHIVE --sqlite-zip sqlite-dll-win-x64-3540100.zip --wheels WHEEL_DIRECTORY --out NEW_DIRECTORY` with the builder interpreter from the table. Repeat `--wheels` for additional local directories. The builder verifies archive fingerprints and locks every vision and OCR wheel by SHA-256. For CUDA speech, make the compatible cuBLAS and cuDNN libraries in the vision worker's `Lib/site-packages/torch/lib` available to the ASR process. [Worker qualification](QUALIFICATION.md#source-branch-and-worker-distribution)
 
 For a permanent workstation installation, create `goodq.local.json` next to the executable. It maps the path variables in the table to local filenames or directories. Relative values resolve from the executable. Process environment settings take precedence. Keep this machine-local configuration separate from the redistributable application.
 

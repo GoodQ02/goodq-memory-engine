@@ -53,7 +53,7 @@ def build(args):
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         folder = Path(tmp) / "GoodQ"
         folder.mkdir()
-        for name in ("README.md", "QUALIFICATION.md", "MODELS.md", "LICENSE"):
+        for name in ("README.md", "QUALIFICATION.md", "PARITY.md", "MODELS.md", "LICENSE"):
             shutil.copyfile(Path(__file__).resolve().parents[1] / name, folder / name)
         shutil.copyfile(args.exe, folder / "goodq.exe")
         include_crate_notices(folder)

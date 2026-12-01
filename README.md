@@ -24,7 +24,7 @@ Open the printed loopback address. Ingest writes checksummed artifacts under a c
 | Narrow a month view to a person | Choose **Person appearing on screen**, then **Save view**. Each appearance button opens a face assigned to the selected roster ID in that recording. The date citations retain their own source times. |
 | Use month views from the CLI | `find-month LIB "June 1994" [PERSON_ID]`, `save-month-view LIB "June 1994" [PERSON_ID]`, `month-views LIB`, `open-month-view LIB VIEW_KEY` |
 | Record an event | `event LIB "event title" EVIDENCE_ID ...` links an owner-reviewed event to its source intervals |
-| Review face candidates | `matches LIB FACE`, `person LIB NAME`, `assign LIB FACE PERSON_ID`, `assign LIB FACE unknown` |
+| Review face or voice candidates from the CLI | `matches LIB EVIDENCE`, `person LIB NAME`, `assign LIB EVIDENCE PERSON_ID`, `assign LIB EVIDENCE unknown`. Use the face or voice observation ID. |
 | Reopen reviewed identities | `people LIB`, `appearances LIB PERSON_ID` |
 | Compare a detected object across recordings | `sightings LIB OBJECT_ID`, `review-sighting LIB OBJECT_ID CANDIDATE_ID confirmed\|rejected\|candidate`, `sighting-references LIB` |
 | Move source media | `relink LIB JOB NEW_SOURCE_PATH` verifies the content hash |
@@ -62,16 +62,20 @@ Set the following variables in the calling process. Model variables refer to unp
 
 Standalone audio uses speech, anonymous local speaker turns and sound windows. Images use the visual pipeline. PDF page evidence comes from the embedded text layer. Named identity is an explicit assignment. Speaker numbers belong to one recording. Scene membership records temporal overlap. Model captions and candidate similarities remain separately identifiable.
 
-## Verification
+## Worker setup
 
 To assemble a relocatable worker offline, run `scripts/build_worker.py KIND --python-zip ARCHIVE --wheels WHEEL_DIRECTORY --out NEW_DIRECTORY` with 64-bit CPython 3.10. Repeat `--wheels` for additional preloaded wheel directories. Supported worker names are `ocr`, `asr` and `vision`. The script installs only local wheels into the embedded runtime. For CUDA speech, make the compatible cuBLAS and cuDNN libraries available to the worker process. The tested Torch wheel contains these under `Lib/site-packages/torch/lib`.
 
 For a permanent workstation installation, create `goodq.local.json` next to the executable. It maps the path variables in the table to local filenames or directories. Relative values resolve from the executable. Process environment settings take precedence. Keep this machine-local configuration separate from the redistributable application.
 
+## Review tracked objects
+
 For video, the multimodal profile also associates same-class object boxes across adjacent sampled frames within the same visual shot. Each track lists its constituent observations. Motion and identity between samples are uncertain.
 
 To review cross-recording object sightings, run `goodq.exe serve-review LIB`. Open a detected object in the timeline and select **Find this object in other recordings**. Open a candidate to inspect the outlined box and play its source. **Confirm**, **Reject** and **Clear** save your decision about that pair. Use **Reviewed references** to revisit it after reopening. The standard `serve` reader can replay saved decisions. Ranking compares the colors and their arrangement inside detected boxes of the same original class. It can miss an object outside the sampled frames or when its appearance changes. Existing rebuild libraries use their saved source frames and the configured OCR worker for comparison.
 
+## Verification
+
 Run `cargo test --locked --offline`, then `python tests/generated_ocr.py --cli target/release/goodq.exe` and `python tests/test_library.py target/release/goodq.exe` with the workers configured. The fixture generator uses an FFmpeg build with Flite, drawtext and libx264. The tests create an original movie, exercise a failed stage and retry, compare exact decoded pixels, reopen, correct, withdraw, restore and back up the library. See [public fixture results](QUALIFICATION.md) for measurements on independent recordings.
 
-This branch is a release candidate in development. Earlier GoodQ production stores use a different schema. Keep a separate library for the rebuild.
+This branch is a release candidate in development. Earlier GoodQ production stores use a different schema. Keep a separate library for the rebuild. See the [feature comparison with dev](PARITY.md) for verified workflows, remaining gaps and proposed acceptance tests.

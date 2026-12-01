@@ -63,15 +63,22 @@ def supported_speech(path, engine):
                             "-c:a","pcm_s16le",str(clean)],check=True)
             audio = decode_audio(str(clean))
         filtered = True
-    segments, info = engine.transcribe(audio,beam_size=5,vad_filter=False,condition_on_previous_text=False,
-                                        word_timestamps=True)
+    segments, info = engine.transcribe(audio, beam_size=5, temperature=0.0, vad_filter=False,
+                                       condition_on_previous_text=False, word_timestamps=True)
     supported = []
     i = 0
     for segment in segments:
         while i < len(spans) and spans[i]["end"] <= segment.start*16000:
             i += 1
         if i < len(spans) and spans[i]["start"] < segment.end*16000:
-            supported.append(segment)
+            supported.append((segment, "voice_activity"))
+        elif 0 < i < len(spans):
+            # A quiet line can fall between detected voices. Only use the decoder's
+            # evidence within one Whisper context window of confirmed speech.
+            gap = min(segment.start - spans[i-1]["end"]/16000,
+                      spans[i]["start"]/16000 - segment.end)
+            if gap <= 30 and segment.no_speech_prob < 0.2 and segment.avg_logprob >= -1.0:
+                supported.append((segment, "decoder_between_voices"))
     return supported, info.language, filtered
 
 
@@ -91,13 +98,14 @@ def speech(path):
         segments,language,filtered=supported_speech(path,engine)
     elif gate in ("vad","continuous"):
         segments,info=engine.transcribe(str(path),beam_size=5,vad_filter=gate=="vad",word_timestamps=True)
+        segments=((s,gate) for s in segments)
         language=info.language
     else:
         raise ValueError("unknown speech gate")
     turns = [{"start": s.start, "end": s.end, "text": s.text.strip(),
-              "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob,
+              "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob, "support":support,
               "words": [{"start": w.start, "end": w.end, "word": w.word, "probability": w.probability}
-                        for w in s.words or []]} for s in segments if s.text.strip()]
+                        for w in s.words or []]} for s,support in segments if s.text.strip()]
     return {"segments": turns, "language": language, "device": DEVICE, "compute": compute,"gate":gate,
             "broadband_denoised":filtered,
             "revision": LOCK[key]["revision"],

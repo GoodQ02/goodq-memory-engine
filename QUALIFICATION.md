@@ -23,10 +23,12 @@ The film and subtitle scores can be reproduced with `tests/subtitle_comparison.p
 | --- | ---: | ---: | ---: |
 | Clean AMI sequence edits, 153 reference words | 45 | 37 | 37 |
 | +5 dB noisy AMI sequence edits, same reference | 97 | 81 | 77 |
-| Film reference words within one second of subtitle cue | 224/335 | 263/335 | 266/335 |
+| Film reference words within one second of subtitle cue | 224/335 | 263/335 | 271/335 |
 | Noisy “plain text file” in the first five results | Miss | Miss | Hit at 0.52 s |
 
-The music-only control yielded zero words. The same instrumental with narration yielded all eight scripted words and no extras. The three speech stages took 10.2 s, 10.9 s and 33.8 s for the clean meeting, noisy meeting and film respectively. The earlier medium stages took 5.9 s, 5.8 s and 11.1 s on the same machine. Each timing includes audio extraction and worker startup. Ingest through promotion for the five new inputs totaled 10m 02s, with a sampled whole-device peak of 12.50 GiB on the 16 GiB card. That workload differs from the earlier six-file timing. The frozen inputs were used when choosing the processing settings. Independent recordings are needed to estimate generalization.
+The music-only control yielded zero words. The same instrumental with narration yielded all eight scripted words and no extras. In the initial large-v3 trial, the three speech stages took 10.2 s, 10.9 s and 33.8 s for the clean meeting, noisy meeting and film respectively. The earlier medium stages took 5.9 s, 5.8 s and 11.1 s on the same machine. Each timing includes audio extraction and worker startup. Ingest through promotion for those five inputs totaled 10m 02s, with a sampled whole-device peak of 12.50 GiB on the 16 GiB card. That workload differs from the earlier six-file timing. The frozen inputs were used when choosing the processing settings. Independent recordings are needed to estimate generalization.
+
+The initial sampled decoder returned 266/335 timed film words and then 252/335 on a fresh import. The supported-speech profile now uses beam decoding at zero temperature. A line inside a gap between detected voices can qualify within one 30-second model context if the decoder reports a no-speech probability below 0.2 and a mean log probability of at least −1. The timeline records the support for each segment. The film produced 51 segments overlapping detected voice and eight supported by the decoder between voices. The repeat check compares the published transcript, support labels and every word’s start and end times against a second decode of the same PCM audio.
 
 ## Cross-recording tracking and identity
 

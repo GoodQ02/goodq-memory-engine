@@ -5,13 +5,41 @@ Use the AMI and Tears of Steel public fixtures described in QUALIFICATION.md.
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import time
+from tempfile import TemporaryDirectory
 
 from speech_music import generate
 from subtitle_comparison import edits, score, tokens
+
+
+def confirm_film_repeat(exe, movie, output, film_id):
+    """Decode the same audio in a fresh worker and compare the promoted word timeline."""
+    def transcript(library, key):
+        timeline = json.loads(subprocess.check_output([exe,"timeline",library,key]))
+        return [(r["original"],r["start"],r["end"],r["detail"]["support"],
+                 [(w["word"],w["start"],w["end"]) for w in r["detail"]["words"]])
+                for r in timeline if r["kind"]=="speech"]
+
+    original = transcript(output/"library",film_id)
+    assert original
+    ffmpeg = exe.resolve().parent/"ffmpeg"/"bin"/"ffmpeg.exe"
+    with TemporaryDirectory(dir=output) as tmp:
+        wav = Path(tmp)/"film.wav"
+        subprocess.run([ffmpeg if ffmpeg.exists() else "ffmpeg","-nostdin","-v","error","-i",movie,
+                        "-map","0:a:0","-af","aresample=16000:async=1","-ac","1","-c:a","pcm_s16le",wav],check=True)
+        library = Path(tmp)/"library"
+        job = json.loads(subprocess.check_output([exe,"ingest",library,wav],
+                         env=dict(os.environ,GOODQ_PROFILE="core")))
+        subprocess.run([exe,"promote",library,job["id"]],check=True,stdout=subprocess.DEVNULL)
+        repeated = transcript(library,job["id"])
+    assert original==repeated, "Fresh film decoding changed transcript, support or word times"
+    receipt = {"segments":len(original),"timed_words":sum(len(s[-1]) for s in original),
+               "transcript_sha256":hashlib.sha256(json.dumps(original).encode()).hexdigest()}
+    (output/"repeat.json").write_text(json.dumps(receipt,indent=2))
 
 
 def qualify(exe, fixtures, references, output):
@@ -62,6 +90,7 @@ def qualify(exe, fixtures, references, output):
     assert results["speech-over-music"]["words"]==tokens("The silver bicycle is beside the garden gate")
     assert results["ami-ami_en2002d_2132"]["edits"]<=37 and noisy["edits"]<=81 and noisy["phrase_hits"]
     assert results["tears-public"]["subtitles"]["reference_word_occurrences_present_within_1s"]>=263
+    confirm_film_repeat(exe,fixtures/"tears-public.mp4",output,results["tears-public"]["id"])
 
 
 if __name__=="__main__":

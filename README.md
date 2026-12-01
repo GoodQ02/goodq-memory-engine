@@ -21,7 +21,8 @@ Open the printed loopback address. Ingest writes checksummed artifacts under a c
 | Review text | `correct LIB EVIDENCE "reviewed text"`, `reindex LIB` |
 | Review a filming month | `filming-dates LIB JOB` lists source dates and decisions. In `serve-review`, open **Filming dates**, inspect both sources, and choose **Save month and year**. |
 | Find reviewed filming months across the library | Select **Reviewed filming month** under **Search library by**, enter a month such as **June 1994** and search. In `serve-review`, choose **Save view**. Opening the saved month runs the filter against the currently published recordings and provides both source links for each decision. |
-| Use month views from the CLI | `find-month LIB "June 1994"`, `save-month-view LIB "June 1994"`, `month-views LIB`, `open-month-view LIB 1994-06` |
+| Narrow a month view to a person | Choose **Person appearing on screen**, then **Save view**. Each appearance button opens a face assigned to the selected roster ID in that recording. The date citations retain their own source times. |
+| Use month views from the CLI | `find-month LIB "June 1994" [PERSON_ID]`, `save-month-view LIB "June 1994" [PERSON_ID]`, `month-views LIB`, `open-month-view LIB VIEW_KEY` |
 | Record an event | `event LIB "event title" EVIDENCE_ID ...` links an owner-reviewed event to its source intervals |
 | Review face candidates | `matches LIB FACE`, `person LIB NAME`, `assign LIB FACE PERSON_ID`, `assign LIB FACE unknown` |
 | Reopen reviewed identities | `people LIB`, `appearances LIB PERSON_ID` |

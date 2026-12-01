@@ -55,7 +55,7 @@ fn main() -> Result<()> {
         );
         println!("  sighting-references LIB | serve-review LIB [PORT]");
         println!(
-            "  find-month|save-month-view LIB MONTH | month-views LIB | open-month-view LIB YYYY-MM"
+            "  find-month|save-month-view LIB MONTH [PERSON_ID] | month-views LIB | open-month-view LIB VIEW_KEY"
         );
         println!(
             "  filming-dates LIB JOB | review-month LIB JOB SPEECH_ID SPOKEN_DATE OCR_ID OVERLAY_DATE"

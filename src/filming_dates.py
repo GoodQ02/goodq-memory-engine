@@ -1,5 +1,6 @@
 """Record a shared calendar month while retaining both original date observations."""
 import calendar
+import json
 from contextlib import closing
 from datetime import date
 import re
@@ -87,42 +88,99 @@ def _month(query):
     return year, month
 
 
-def _view(year, month):
-    return {"key":f"{year:04d}-{month:02d}", "label":f"{calendar.month_name[month]} {year:04d}"}
+def _view(year, month, person=None):
+    key = f"{year:04d}-{month:02d}"
+    label = f"{calendar.month_name[month]} {year:04d}"
+    if person is None:
+        return {"key":key, "label":label}
+    return {"key":f"{key}/person/{person['id']}", "label":f"{label} · {person['name']}",
+            "month_label":label, "person":person}
 
 
-def _has_views(db):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saved_month_views'").fetchone()
+def _has_views(db, table):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+
+
+def _person(db, person_id):
+    if person_id is None:
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", str(person_id)):
+        raise ValueError("invalid person ID")
+    row = db.execute("SELECT id,name FROM people WHERE id=?", (str(person_id),)).fetchone()
+    if row is None:
+        raise ValueError("unknown person")
+    return dict(row)
 
 
 def views(root):
     with closing(catalog.connect(root)) as db:
-        if not _has_views(db):
-            return []
-        return [_view(*row) for row in db.execute("SELECT year,month FROM saved_month_views ORDER BY year,month")]
+        rows = []
+        if _has_views(db, "saved_month_views"):
+            rows.extend(_view(*row) for row in db.execute("SELECT year,month FROM saved_month_views"))
+        if _has_views(db, "saved_person_month_views"):
+            for y,m,id_,name in db.execute("""SELECT v.year,v.month,p.id,p.name FROM saved_person_month_views v
+                                               JOIN people p ON p.id=v.person_id"""):
+                rows.append(_view(y,m,{"id":id_,"name":name}))
+        return sorted(rows, key=lambda v:v["key"])
 
 
-def save_view(root, query):
+def save_view(root, query, person_id=None):
     year, month = _month(query)
     with closing(catalog.connect(root, True)) as db, db:
-        db.execute("INSERT OR IGNORE INTO saved_month_views(year,month) VALUES(?,?)", (year,month))
-    return _view(year, month)
+        person = _person(db, person_id)
+        if person is None:
+            db.execute("INSERT OR IGNORE INTO saved_month_views(year,month) VALUES(?,?)", (year,month))
+        else:
+            db.execute("INSERT OR IGNORE INTO saved_person_month_views(year,month,person_id) VALUES(?,?,?)",
+                       (year,month,person["id"]))
+    return _view(year, month, person)
 
 
-def search_month(root, query, *, saved=False):
+def _reviewed_faces(db, recording, person):
+    rows = db.execute("""SELECT e.id,e.recording,e.kind,e.start,e.end,
+                         json_extract(e.detail,'$.frame_id') AS frame_id,
+                         json_extract(e.detail,'$.bbox') AS bbox
+                         FROM assignments a JOIN evidence e ON e.id=a.id
+                         WHERE a.person=? AND e.recording=? AND e.kind='face' ORDER BY e.start,e.id""",
+                      (person["id"],recording))
+    result = []
+    for row in rows:
+        result.append({"id":row["id"], "recording":row["recording"], "kind":row["kind"],
+                       "start":row["start"], "end":row["end"], "text":person["name"], "person_id":person["id"],
+                       "detail":{"frame_id":row["frame_id"], "bbox":json.loads(row["bbox"]) if row["bbox"] else None}})
+    return result
+
+
+def search_month(root, query, person_id=None, *, saved=False):
     year, month = _month(query)
     with closing(catalog.connect(root)) as db, db:
         db.execute("BEGIN")
-        if saved and (not _has_views(db) or not db.execute(
-                "SELECT 1 FROM saved_month_views WHERE year=? AND month=?", (year,month)).fetchone()):
-            raise ValueError("unknown saved month view")
-        results = [{"recording":key, **item} for key,item in
-                   _matching_decisions(db, "r.year=? AND r.month=?", (year,month))]
-        return {**_view(year,month), "results":results}
+        person = _person(db, person_id)
+        if saved:
+            table = "saved_person_month_views" if person else "saved_month_views"
+            where = "year=? AND month=?" + (" AND person_id=?" if person else "")
+            args = (year,month,person["id"]) if person else (year,month)
+            if not _has_views(db,table) or not db.execute(f"SELECT 1 FROM {table} WHERE {where}",args).fetchone():
+                raise ValueError("unknown saved month view")
+        condition, args = "r.year=? AND r.month=?", (year,month)
+        if person:
+            condition += """ AND r.recording IN (SELECT e.recording FROM assignments a
+                              JOIN evidence e ON e.id=a.id WHERE a.person=? AND e.kind='face')"""
+            args += (person["id"],)
+        results = []
+        faces = {}
+        for key,item in _matching_decisions(db, condition, args):
+            if person:
+                if key not in faces:
+                    faces[key] = _reviewed_faces(db,key,person)
+                item["appearances"] = faces[key]
+            results.append({"recording":key, **item})
+        return {**_view(year,month,person), "results":results}
 
 
 def open_view(root, key):
-    return search_month(root, key, saved=True)
+    month, sep, person = key.partition("/person/")
+    return search_month(root, month, person if sep else None, saved=True)
 
 
 def decision(spoken, spoken_date, overlay, overlay_date, year, month):

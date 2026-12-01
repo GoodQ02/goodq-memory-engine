@@ -25,6 +25,7 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 <header><h1>GoodQ</h1><span>Recording library</span></header>
 <main><section><label for="record">Recording</label><select id="record"></select>
 <label for="search-kind">Search library by</label><select id="search-kind"><option value="text">Evidence text</option><option value="month">Reviewed filming month</option></select>
+<label id="person-label" hidden>Person appearing on screen<select id="month-person"><option value="">Anyone</option></select></label>
 <label for="query">Search promoted evidence</label><form><input id="query" type="search" placeholder="Spoken words or visible text"><button>Search</button></form>
 <button id="save-view" hidden>Save view</button>
 <nav id="view-links" aria-label="Saved month views" hidden><strong>Saved month views</strong><div></div></nav>
@@ -44,6 +45,7 @@ let serial=0, request=0, pendingMedia=null;
 let reference=null,selected=null,comparison=0,canReview=false,visibleBox=null;
 const names=new Map();
 const searchKind=byId('search-kind'),query=byId('query'),saveView=byId('save-view');
+const monthPerson=byId('month-person');
 let monthResult=null,monthViews=[],canSaveViews=false;
 function time(t){return new Date(Math.max(0,t)*1000).toISOString().slice(11,23)}
 async function get(path){const r=await fetch(path);if(!r.ok)throw Error('Evidence could not be loaded.');return r.json()}
@@ -62,7 +64,7 @@ async function show(row,button,withinComparison=false){
  player.hidden=kind==='document'||kind==='image';
  const link=byId('document');link.hidden=kind!=='document';link.href=target+'#page='+(row.detail.page||1);
  const img=byId('frame');img.closest('figure').hidden=!row.detail.frame_id;
- visibleBox=row.kind==='object'?row.detail.bbox:null;byId('box').hidden=true;
+ visibleBox=['object','face'].includes(row.kind)?row.detail.bbox:null;byId('box').hidden=true;
  if(row.detail.frame_id)img.src='/frame?id='+encodeURIComponent(row.recording)+'&frame='+row.detail.frame_id;
  if(img.complete&&img.naturalWidth)drawBox();
  if(player.hidden)return;
@@ -139,14 +141,24 @@ byId('saved').onchange=async()=>{const row=byId('saved').selectedOptions[0].row;
  if(row){try{await show(row,null,true);await compare(row)}catch(e){err(e)}}};
 function setKind(kind){
  searchKind.value=kind;
+ byId('person-label').hidden=kind!=='month';
+ if(kind!=='month')monthPerson.value='';
  document.querySelector('label[for=query]').textContent=kind==='month'?'Month and year':'Search promoted evidence';
  query.placeholder=kind==='month'?'June 1994':'Spoken words or visible text';
 }
 async function loadViews(){
  const data=await get('/month-views');monthViews=data.views;canSaveViews=data.can_save;
+ const previous=monthPerson.value;
+ const nameCounts=new Map();
+ for(const p of data.people)nameCounts.set(p.name,(nameCounts.get(p.name)||0)+1);
+ monthPerson.replaceChildren(new Option('Anyone',''));
+ for(const p of data.people)monthPerson.add(new Option(nameCounts.get(p.name)>1?p.name+' (#'+p.id+')':p.name,p.id));
+ monthPerson.value=previous;
  const nav=byId('view-links'),links=nav.querySelector('div');links.replaceChildren();
  for(const view of monthViews){
-   const a=document.createElement('a');a.textContent=view.label;a.href='?month-view='+encodeURIComponent(view.key);
+   const a=document.createElement('a');
+   a.textContent=view.label+(view.person&&nameCounts.get(view.person.name)>1?' (#'+view.person.id+')':'');
+   a.href='?month-view='+encodeURIComponent(view.key);
    links.append(a);
  }
  nav.hidden=monthViews.length===0;
@@ -158,7 +170,11 @@ function renderMonth(data){
  for(const row of data.results){
    const li=document.createElement('li'),heading=document.createElement('strong'),meta=document.createElement('span');
    heading.textContent=names.get(row.recording)||row.recording;
-   meta.className='meta';meta.textContent=data.label+' · Day unresolved';li.append(heading,meta);
+   meta.className='meta';meta.textContent=(data.month_label||data.label)+' · Day unresolved';li.append(heading,meta);
+   for(const face of row.appearances||[]){
+     const b=document.createElement('button');b.textContent='Appearance · '+data.person.name+' · '+time(face.start);
+     b.onclick=()=>show(face,b).catch(err);li.append(b);
+   }
    for(const [title,source] of [['Spoken',row.spoken],['On screen',row.on_screen]]){
      const b=document.createElement('button');b.textContent=title+' · '+source.date+' · '+time(source.start);
      b.onclick=()=>show(source,b).catch(err);li.append(b);
@@ -172,12 +188,13 @@ async function browse(viewKey=null){
  if(searchKind.value==='month'){
    hits.replaceChildren();
    if(!q&&!viewKey){byId('status').textContent='Enter a month and year.';return}
-   const url=viewKey?'/open-month-view?key='+encodeURIComponent(viewKey):'/find-month?q='+encodeURIComponent(q);
+   const filters=new URLSearchParams({q});if(monthPerson.value)filters.set('person',monthPerson.value);
+   const url=viewKey?'/open-month-view?key='+encodeURIComponent(viewKey):'/find-month?'+filters;
    const r=await fetch(url);
    if(n!==request)return;
    if(!r.ok){byId('status').textContent=r.status===400?'Enter a month and year, such as June 1994.':'Month view unavailable.';return}
    const data=await r.json();if(n!==request)return;
-   if(viewKey)query.value=data.label;
+   if(viewKey){query.value=data.month_label||data.label;monthPerson.value=data.person?.id||''}
    renderMonth(data);return;
  }
  const rows=await get(q?'/find?q='+encodeURIComponent(q):'/timeline?id='+encodeURIComponent(record.value));
@@ -185,12 +202,14 @@ async function browse(viewKey=null){
 saveView.onclick=async()=>{
  const view=monthResult;if(!view)return;saveView.disabled=true;
  try{
-   const r=await fetch('/save-month-view',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:view.key})});
+   const r=await fetch('/save-month-view',{method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({query:view.month_label||view.label,person:view.person?.id})});
    if(!r.ok)throw Error('Month view could not be saved.');
    await loadViews();if(monthResult===view)renderMonth(view);
  }catch(e){err(e)}finally{saveView.disabled=false}
 };
 function leaveView(){if(location.search)history.replaceState(null,'',location.pathname)}
+monthPerson.onchange=()=>{leaveView();browse().catch(err)};
 searchKind.onchange=()=>{leaveView();setKind(searchKind.value);query.value='';browse().catch(err)};
 query.oninput=()=>{++request;saveView.hidden=true;monthResult=null};
 document.addEventListener('filming-review-changed',()=>{

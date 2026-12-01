@@ -29,6 +29,35 @@ def reader(exe, library, mode):
         process.wait(timeout=10)
 
 
+def open_fixture_moment(page, button, source):
+    """Check the presented seek frame of a 25 fps fixture, then confirm ordinary playback advances."""
+    video = page.locator("video")
+    video.evaluate("""v => {
+        v.fixtureFrame = null;
+        const observe = (_, frame) => {
+            v.fixtureFrame = {src: v.currentSrc, pts: frame.mediaTime};
+            v.fixtureCallback = v.requestVideoFrameCallback(observe);
+        };
+        v.fixtureCallback = v.requestVideoFrameCallback(observe);
+    }""")
+    try:
+        button.click()
+        frame = page.wait_for_function("""({id,t}) => {
+            const v = document.querySelector('video'), frame = v.fixtureFrame;
+            return v.paused && !v.seeking && v.readyState >= 2 && frame &&
+                v.getAttribute('src') === '/source?id='+id && frame.src === v.currentSrc &&
+                Math.abs(v.currentTime-t) < 0.05 && Math.abs(frame.pts-t) <= 0.0401 && frame;
+        }""", arg={"id":source["recording"], "t":source["start"]}).json_value()
+        video.evaluate("v => v.play()")
+        page.wait_for_function("""t => {
+            const v = document.querySelector('video');
+            return !v.paused && v.fixtureFrame.pts > t;
+        }""", arg=frame["pts"])
+        return frame["pts"]
+    finally:
+        video.evaluate("v => {v.pause(); v.cancelVideoFrameCallback(v.fixtureCallback)}")
+
+
 def play(page, name):
     result = page.locator("video").evaluate("""async v => {
         v.muted = true;

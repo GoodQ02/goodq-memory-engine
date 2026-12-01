@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 
-from build_bundle import extract
+from build_bundle import install_python
 
 PACKAGES = {
     "ocr": ["paddleocr==3.7.0", "paddlex==3.7.2", "onnxruntime==1.23.2",
@@ -25,7 +25,7 @@ def build(args):
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         folder = Path(tmp) / "worker"
-        extract(args.python_zip, folder, "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d")
+        install_python(args.python_zip, args.sqlite_zip, folder)
         site = folder / "Lib" / "site-packages"
         links = [arg for path in args.wheels for arg in ("--find-links", str(path.resolve(strict=True)))]
         subprocess.run([sys.executable, "-m", "pip", "--isolated", "--disable-pip-version-check", "install",
@@ -40,6 +40,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", choices=PACKAGES)
     parser.add_argument("--python-zip", type=Path, required=True)
+    parser.add_argument("--sqlite-zip", type=Path, required=True)
     parser.add_argument("--wheels", type=Path, action="append", required=True)
     parser.add_argument("--out", type=Path, required=True)
     build(parser.parse_args())

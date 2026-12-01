@@ -26,6 +26,20 @@ def extract(path, destination, expected, skip_root=False):
                 shutil.copyfileobj(src, dst)
 
 
+def install_python(python_zip, sqlite_zip, folder):
+    extract(python_zip, folder, "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d")
+    # The embedded CPython archive carries an older SQLite DLL.
+    with sqlite_zip.open("rb") as stream:
+        if hashlib.sha3_256(stream.read()).hexdigest() != "c2d09c8babb9399277055c057c97a53f1ffd7c5f11d0c1f2118ffdfa39f2daa4":
+            raise ValueError("SQLite archive digest mismatch")
+        with zipfile.ZipFile(stream) as archive:
+            (folder / "sqlite3.dll").write_bytes(archive.read("sqlite3.dll"))
+    subprocess.run([folder / "python.exe", "-I", "-c",
+                    "import sqlite3; assert sqlite3.sqlite_version_info == (3,54,1); "
+                    "sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE words USING fts5(text)')"],
+                   check=True)
+
+
 def include_crate_notices(folder):
     repo = Path(__file__).resolve().parents[1]
     metadata = json.loads(subprocess.check_output(
@@ -57,7 +71,7 @@ def build(args):
             shutil.copyfile(Path(__file__).resolve().parents[1] / name, folder / name)
         shutil.copyfile(args.exe, folder / "goodq.exe")
         include_crate_notices(folder)
-        extract(args.python_zip, folder / "runtime", "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d")
+        install_python(args.python_zip, args.sqlite_zip, folder / "runtime")
         extract(args.ffmpeg_zip, folder / "ffmpeg", "8d252cb9d6fc0d206c7d02128d822a1b62007943f44d85e4f8a8d19b305465e9", True)
         files = {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                  for p in sorted(folder.rglob("*")) if p.is_file()}
@@ -67,6 +81,6 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("exe", "python-zip", "ffmpeg-zip", "out"):
+    for arg in ("exe", "python-zip", "sqlite-zip", "ffmpeg-zip", "out"):
         parser.add_argument("--" + arg, type=Path, required=True)
     build(parser.parse_args())

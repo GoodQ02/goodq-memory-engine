@@ -10,7 +10,7 @@ from urllib.request import urlopen
 from playwright.sync_api import expect, sync_playwright
 
 from ocr_slice import pixels
-from sightings_reader import reader
+from sightings_reader import open_fixture_moment, reader
 
 
 def check(exe, fixture_library, destination):
@@ -63,15 +63,8 @@ def check(exe, fixture_library, destination):
                 played={}
                 for field,label in (("spoken","Spoken"),("on_screen","On screen")):
                     source=row[field]
-                    hit.get_by_role("button",name=label+" · "+source["date"],exact=False).click()
-                    page.wait_for_function("""({id,t})=>{const v=document.querySelector('video');
-                        return v.getAttribute('src')==='/source?id='+id && v.readyState>=2 &&
-                               !v.seeking && Math.abs(v.currentTime-t)<0.05}""",
-                        arg={"id":recording["id"],"t":source["start"]})
-                    actual=page.locator("video").evaluate("""async v=>{
-                        const next=new Promise(ok=>v.requestVideoFrameCallback((_,m)=>ok(m.mediaTime)));
-                        await v.play(); const t=await next; v.pause(); return t}""")
-                    assert abs(actual-source["start"])<=0.081,(name,source,actual)
+                    button=hit.get_by_role("button",name=label+" · "+source["date"],exact=False)
+                    actual=open_fixture_moment(page,button,source)
                     played[field]={"source_date":source["date"],"source_seconds":source["start"],"played_seconds":actual}
                 with tempfile.TemporaryDirectory() as tmp:
                     png=Path(tmp)/"overlay.png"

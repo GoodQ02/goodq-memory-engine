@@ -36,10 +36,10 @@ For an exact-frame OCR library, pass times in milliseconds from the first displa
 
 ## Runtime and models
 
-Build with `cargo build --release --locked --offline` from a populated Cargo cache. Development requires FFmpeg, FFprobe and Python 3.10 or newer with SQLite FTS5. The Windows bundle builder takes existing archives and writes to a new directory. It packages the reader runtime and FFmpeg, preserving their license files. Inference workers and model weights are supplied separately. The project license applies to the GoodQ code.
+Build with `cargo build --release --locked --offline` from a populated Cargo cache. Development requires FFmpeg, FFprobe and Python 3.10 or newer with SQLite FTS5. The Windows bundle builder takes existing archives and writes to a new directory. It packages the reader runtime and FFmpeg, preserving their license files. Inference workers and model weights are supplied separately. The project license applies to the GoodQ code. Both Windows builders replace CPython’s original SQLite DLL using the pinned SQLite 3.54.1 x64 archive and check FTS5 before packaging. Supply the same patched SQLite version for independently configured Python workers that open library files. [SQLite 3.54.1 DLL archive](https://sqlite.org/2026/sqlite-dll-win-x64-3540100.zip)
 
 ```powershell
-python scripts/build_bundle.py --exe target/release/goodq.exe --python-zip python-3.10-embed-amd64.zip --ffmpeg-zip ffmpeg-n8.1.2-34-g9b6c8969e0-win64-lgpl-shared-8.1.zip --out GoodQ
+python scripts/build_bundle.py --exe target/release/goodq.exe --python-zip python-3.10-embed-amd64.zip --sqlite-zip sqlite-dll-win-x64-3540100.zip --ffmpeg-zip ffmpeg-n8.1.2-34-g9b6c8969e0-win64-lgpl-shared-8.1.zip --out GoodQ
 ```
 
 Set the following variables in the calling process. Model variables refer to unpacked local directories except for the diarization GGUF and voice ONNX file. GoodQ verifies pinned model files before inference. The tested GPU configuration uses a 16 GiB NVIDIA card and 64 GiB system memory. [Offline model sources](MODELS.md)
@@ -64,7 +64,9 @@ Standalone audio uses speech, anonymous local speaker turns and sound windows. I
 
 ## Worker setup
 
-To assemble a relocatable worker offline, run `scripts/build_worker.py KIND --python-zip ARCHIVE --wheels WHEEL_DIRECTORY --out NEW_DIRECTORY` with 64-bit CPython 3.10. Repeat `--wheels` for additional preloaded wheel directories. Supported worker names are `ocr`, `asr` and `vision`. The script installs only local wheels into the embedded runtime. For CUDA speech, make the compatible cuBLAS and cuDNN libraries available to the worker process. The tested Torch wheel contains these under `Lib/site-packages/torch/lib`.
+The pinned vision stack is a development configuration. Its Torch, Transformers and Pillow versions have published advisories. Worker installer qualification remains open. [Worker distribution status](QUALIFICATION.md#source-branch-and-worker-distribution)
+
+To assemble a relocatable worker offline, run `scripts/build_worker.py KIND --python-zip ARCHIVE --sqlite-zip sqlite-dll-win-x64-3540100.zip --wheels WHEEL_DIRECTORY --out NEW_DIRECTORY` with 64-bit CPython 3.10. Repeat `--wheels` for additional preloaded wheel directories. Supported worker names are `ocr`, `asr` and `vision`. The script installs only local wheels into the embedded runtime. For CUDA speech, make the compatible cuBLAS and cuDNN libraries available to the worker process. The tested Torch wheel contains these under `Lib/site-packages/torch/lib`.
 
 For a permanent workstation installation, create `goodq.local.json` next to the executable. It maps the path variables in the table to local filenames or directories. Relative values resolve from the executable. Process environment settings take precedence. Keep this machine-local configuration separate from the redistributable application.
 

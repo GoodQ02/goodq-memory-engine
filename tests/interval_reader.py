@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 from playwright.sync_api import expect, sync_playwright
-from sightings_reader import reader
+from sightings_reader import open_fixture_moment, reader
 from person_month_reader import assign_new
 
 
@@ -58,10 +58,9 @@ def check(exe, original, library):
             assert call("open-month-view",f"1994-07/person/{person}")["results"]==[]
             played={}
             for label,obs in (("Appearance",face),("Spoken",hit["spoken"]),("On screen",hit["on_screen"])):
-                page.locator("#hits").get_by_role("button",name=label+" · ").click()
-                page.wait_for_function("""t=>{let v=document.querySelector('video');return v.readyState>=2&&!v.seeking&&Math.abs(v.currentTime-t)<0.05}""",arg=obs["start"])
-                t=page.locator("video").evaluate("""async v=>{const tick=new Promise(r=>v.requestVideoFrameCallback((_,m)=>r(m.mediaTime)));await v.play();const t=await tick;v.pause();return t}""")
-                assert abs(t-obs["start"])<0.081 and 0<=t<14
+                button=page.locator("#hits").get_by_role("button",name=label+" · ")
+                t=open_fixture_moment(page,button,obs)
+                assert 0<=t<14
                 played[label]=t
             page.locator("video").evaluate("async v=>{v.currentTime=13.8; await v.play()}")
             page.wait_for_function("()=>{const v=document.querySelector('video');return v.paused && Math.abs(v.currentTime-14)<0.05}")

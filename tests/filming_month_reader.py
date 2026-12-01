@@ -10,7 +10,7 @@ from urllib.request import urlopen
 from playwright.sync_api import sync_playwright, expect
 
 from ocr_slice import pixels
-from sightings_reader import reader
+from sightings_reader import open_fixture_moment, reader
 
 
 def check(exe, source, destination):
@@ -45,13 +45,8 @@ def check(exe, source, destination):
             playback={}
             for field,title,date in [("spoken","Spoken","1994-06-12"),("on_screen","On screen","1994-06-18")]:
                 obs=d[field]
-                page.get_by_role("button",name=title+" · "+date,exact=False).click()
-                page.wait_for_function("""t=>{const v=document.querySelector('video');
-                    return v.readyState>=2 && !v.seeking && Math.abs(v.currentTime-t)<0.05}""",arg=obs["start"])
-                pts=page.locator("video").evaluate("""async v=>{
-                    const next=new Promise(ok=>v.requestVideoFrameCallback((_,m)=>ok(m.mediaTime)));
-                    await v.play();const t=await next;v.pause();return t}""")
-                assert abs(pts-obs["start"])<=0.081,(pts,obs)
+                button=page.get_by_role("button",name=title+" · "+date,exact=False)
+                pts=open_fixture_moment(page,button,obs)
                 playback[field]=pts
             expect(page.locator("#frame")).to_be_visible()
             with tempfile.TemporaryDirectory() as tmp:

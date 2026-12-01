@@ -60,6 +60,14 @@ Exact logical removal was tested against a restored disposable library using the
 - AMI Meeting Corpus, EN2002d excerpt and manual words, CC BY 4.0. Reference RTTM from BUT Speech@FIT AMI-diarization-setup, Apache-2.0. [Excerpt, references and attribution](https://github.com/NVIDIA/NeMo-Speech.cpp/tree/v0.3.0/test_files/diar)
 - White House weekly addresses, Executive Office of the President, U.S. public domain. [March 14 recording](https://commons.wikimedia.org/wiki/File:2009-03-14_President_Obama%27s_Weekly_Address.ogv) · [November 28 recording](https://commons.wikimedia.org/wiki/File:2009-11-28_President_Obama%27s_Weekly_Address.ogv)
 
+## Source branch and worker distribution
+
+The public development branch contains source, a Cargo lockfile, model fingerprints and fixture generators. The Windows reader and worker builders install SQLite 3.54.1 from a checksum-verified archive and check that the loaded library supports FTS5. The bundled Rust dependency also uses patched SQLite. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0459.html)
+
+The release check queried OSV for all 50 registry packages in the Rust lockfile and found no matching advisories. Among the direct Python worker pins, OSV returned advisories for Torch 2.5.1, Transformers 4.43.3 and Pillow 12.0.0. These packages are supplied separately. Updating or assessing the affected worker paths and requalifying the offline stack is an open gate for distributing a worker installer. [Torch advisory](https://osv.dev/vulnerability/GHSA-3749-ghw9-m3mg) · [Transformers advisory](https://osv.dev/vulnerability/GHSA-29pf-2h5f-8g72) · [Pillow advisory](https://osv.dev/vulnerability/GHSA-22hg-r758-rrw9)
+
+The date and person browser checks observe the frame presented by the seek and then confirm that normal playback advances. This keeps browser scheduling after playback starts from obscuring the source timestamp.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a clean install on a second disconnected Windows host. [Scope and acceptance tests](PARITY.md)

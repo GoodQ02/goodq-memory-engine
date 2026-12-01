@@ -50,6 +50,8 @@ def serve(root, port="0", *, review_enabled=False):
                     value=catalog.find(root,params["q"][0])
                 elif path=="/timeline":
                     value=catalog.timeline(root,params["id"][0])
+                elif path=="/identity":
+                    value={**catalog.identity(root,params["id"][0]),"can_review":review_enabled}
                 elif path=="/filming-dates":
                     value={**filming_dates.read(root,params["id"][0]), "can_review":review_enabled}
                 elif path=="/find-month":
@@ -93,7 +95,7 @@ def serve(root, port="0", *, review_enabled=False):
             if (not review_enabled or self.headers.get("Host") != host
                     or self.headers.get("Origin") != "http://" + host):
                 return self.send_error(403)
-            if self.path not in ("/review-sighting","/review-month","/clear-month","/save-month-view"):
+            if self.path not in ("/review-sighting","/review-month","/clear-month","/save-month-view","/review-identity"):
                 return self.send_error(404)
             if self.headers.get_content_type() != "application/json":
                 return self.send_error(415)
@@ -102,13 +104,20 @@ def serve(root, port="0", *, review_enabled=False):
                 if not 0 < size <= 2048:
                     return self.send_error(413)
                 item=json.loads(self.rfile.read(size))
-                if self.path == "/review-sighting":
+                if self.path == "/review-identity":
+                    revision = item["revision"]
+                    if type(revision) is not int:
+                        raise ValueError("missing revision")
+                    result = catalog.assign(root,item["id"],item.get("person"),revision=revision,
+                                            new_name=item.get("name"),undo=item.get("undo") is True)
+                elif self.path == "/review-sighting":
                     result=sightings.review(root,item["reference"],item["candidate"],item["decision"])
                 elif self.path == "/save-month-view":
                     result=filming_dates.save_view(root,item["query"],item.get("person"))
                 else:
                     result=filming_dates.review(root,item["recording"],item["spoken_id"],item["spoken_date"],
-                                                item["overlay_id"],item["overlay_date"],remove=self.path=="/clear-month")
+                                                item["overlay_id"],item["overlay_date"],item.get("start"),item.get("end"),
+                                                remove=self.path=="/clear-month")
                 self.send(json.dumps(result).encode(),"application/json")
             except (ValueError,KeyError,TypeError):
                 self.send_error(400,"Invalid review")

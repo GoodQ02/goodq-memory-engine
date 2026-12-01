@@ -32,6 +32,49 @@ def model(key, variable):
     return directory
 
 
+def broadband_noise(audio):
+    """Estimate spectral flatness on at most 256 evenly spaced 32 ms frames."""
+    import numpy as np
+    size = 512
+    if len(audio) < size:
+        return False
+    offsets = np.linspace(0,len(audio)-size,min(256,len(audio)//size),dtype=int)
+    frames = audio[offsets[:,None]+np.arange(size)]
+    spectrum = abs(np.fft.rfft(frames*np.hanning(size)))[:,2:]**2
+    power = spectrum.mean(axis=1)
+    flatness = np.exp(np.log(spectrum+1e-18).mean(axis=1)) / (power+1e-18)
+    return bool(np.mean((flatness > 0.4) & (power > 1e-7)) > 0.5)
+
+
+def supported_speech(path, engine):
+    import subprocess
+    import tempfile
+    from faster_whisper.audio import decode_audio
+    from faster_whisper.vad import get_speech_timestamps, VadOptions
+    audio = decode_audio(str(path))
+    spans = get_speech_timestamps(audio,VadOptions(threshold=0.25,min_silence_duration_ms=400,speech_pad_ms=350))
+    filtered = False
+    if not spans:
+        return [], "und", filtered
+    if broadband_noise(audio):
+        with tempfile.TemporaryDirectory() as tmp:
+            clean = Path(tmp)/"clean.wav"
+            subprocess.run(["ffmpeg","-nostdin","-v","error","-i",str(path),"-af","afftdn=nr=10:nf=-35:tn=1",
+                            "-c:a","pcm_s16le",str(clean)],check=True)
+            audio = decode_audio(str(clean))
+        filtered = True
+    segments, info = engine.transcribe(audio,beam_size=5,vad_filter=False,condition_on_previous_text=False,
+                                        word_timestamps=True)
+    supported = []
+    i = 0
+    for segment in segments:
+        while i < len(spans) and spans[i]["end"] <= segment.start*16000:
+            i += 1
+        if i < len(spans) and spans[i]["start"] < segment.end*16000:
+            supported.append(segment)
+    return supported, info.language, filtered
+
+
 def speech(path):
     import faster_whisper
     import ctranslate2
@@ -42,15 +85,21 @@ def speech(path):
     compute = "int8_float16" if DEVICE == "cuda" else "int8"
     engine = faster_whisper.WhisperModel(str(root), device=DEVICE, compute_type=compute,
                                          cpu_threads=6, local_files_only=True)
-    gate=os.environ.get("GOODQ_SPEECH_GATE","vad")
-    if gate not in ("vad","continuous"):
+    gate=os.environ.get("GOODQ_SPEECH_GATE","supported" if key=="faster_whisper_large_v3" else "vad")
+    filtered=False
+    if gate=="supported":
+        segments,language,filtered=supported_speech(path,engine)
+    elif gate in ("vad","continuous"):
+        segments,info=engine.transcribe(str(path),beam_size=5,vad_filter=gate=="vad",word_timestamps=True)
+        language=info.language
+    else:
         raise ValueError("unknown speech gate")
-    segments, info = engine.transcribe(str(path), beam_size=5, vad_filter=gate=="vad", word_timestamps=True)
     turns = [{"start": s.start, "end": s.end, "text": s.text.strip(),
               "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob,
               "words": [{"start": w.start, "end": w.end, "word": w.word, "probability": w.probability}
                         for w in s.words or []]} for s in segments if s.text.strip()]
-    return {"segments": turns, "language": info.language, "device": DEVICE, "compute": compute,"gate":gate,
+    return {"segments": turns, "language": language, "device": DEVICE, "compute": compute,"gate":gate,
+            "broadband_denoised":filtered,
             "revision": LOCK[key]["revision"],
             "runtime": [faster_whisper.__version__, ctranslate2.__version__]}
 

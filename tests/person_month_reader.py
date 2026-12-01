@@ -13,6 +13,15 @@ from ocr_slice import pixels
 from sightings_reader import reader
 
 
+def assign_new(page,name):
+    panel=page.locator("#identity")
+    panel.get_by_label("Person",exact=True).select_option("new")
+    panel.get_by_label("New name").fill(name)
+    panel.get_by_role("button",name="Save identity").click()
+    expect(panel.locator("output")).to_have_text(name)
+    return int(panel.get_by_label("Person",exact=True).input_value())
+
+
 def check(exe, source, dest):
     subprocess.run([exe, "backup", source, dest], check=True, stdout=subprocess.DEVNULL)
 
@@ -27,12 +36,17 @@ def check(exe, source, dest):
     assert not any(r["kind"]=="face" for r in call("timeline",mention["id"]))
     # The inspected, silent archival insert is visible at 5 seconds. The narrator is synthetic.
     face, = [r for r in call("timeline",visible["id"]) if r["kind"]=="face" and abs(r["start"]-5)<0.02]
-    person_id=call("person","Barack Obama")["person_id"]
-    call("assign",face["id"],person_id)
+    assert all(face["id"] != row["id"] for p in call("people") for row in call("appearances",str(p["id"])))
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel="chrome")
         with reader(exe,dest,"serve-review") as url:
             page=browser.new_page()
+            page.goto(url)
+            page.locator("#record").select_option(visible["id"])
+            page.locator("#hits button").filter(has_text="face").first.click()
+            panel=page.locator("#identity")
+            expect(panel.locator("output")).to_have_text("Unknown")
+            person_id=assign_new(page,"Barack Obama")
             page.goto(url+"?month-view=1994-06")
             expect(page.locator("#status")).to_have_text(f"June 1994 · {len(unfiltered)} reviewed recordings")
             expect(page.locator("#hits")).to_contain_text("Spoken mention.mp4")
@@ -41,6 +55,24 @@ def check(exe, source, dest):
             expect(page.locator("#hits")).to_contain_text("Archival appearance.mp4")
             page.get_by_role("button",name="Save view",exact=True).click()
             expect(page.get_by_role("link",name="June 1994 · Barack Obama",exact=True)).to_be_visible()
+            page.locator("#hits").get_by_role("button",name="Appearance · ",exact=False).click()
+            assign_new(page,"Mistaken identity")
+            expect(page.locator("#hits li")).to_have_count(0)
+            panel.get_by_label("Person",exact=True).select_option(str(person_id))
+            panel.get_by_role("button",name="Save identity").click()
+            expect(panel.locator("output")).to_have_text("Barack Obama")
+            expect(page.locator("#hits li")).to_have_count(1)
+            panel.get_by_role("button",name="Undo last assignment").click()
+            expect(panel.locator("output")).to_have_text("Mistaken identity")
+            expect(page.locator("#hits li")).to_have_count(0)
+            panel.get_by_role("button",name="Undo last assignment").click()
+            expect(panel.locator("output")).to_have_text("Barack Obama")
+            expect(page.locator("#hits li")).to_have_count(1)
+            expect(panel.locator("ol li")).to_have_count(5)
+            page.locator("#record").select_option(mention["id"])
+            page.locator("#hits button").filter(has_text="· voice").first.click()
+            expect(panel.locator("output")).to_have_text("Unknown")
+            voice_id=assign_new(page,"Synthetic narrator")
             page.close()
         browser.close()
         # A fresh browser and a separately opened, read-only library must recover the same criteria.
@@ -48,6 +80,8 @@ def check(exe, source, dest):
         with reader(exe,dest,"serve") as url:
             page=browser.new_page()
             page.goto(url)
+            assert {r["kind"] for r in call("appearances",voice_id)}=={"voice"}
+            assert call("find-month","June 1994",voice_id)["results"]==[]
             page.get_by_role("link",name="June 1994 · Barack Obama",exact=True).click()
             expect(page.get_by_label("Person appearing on screen")).to_have_value(str(person_id))
             expect(page.locator("#hits li")).to_have_count(1)
@@ -74,6 +108,9 @@ def check(exe, source, dest):
                 playback[title]={"target":obs["start"],"played":actual}
                 if title=="Appearance":
                     expect(page.locator("#box")).to_be_visible()
+                    expect(page.locator("#identity output")).to_have_text("Barack Obama")
+                    expect(page.locator("#identity ol li")).to_have_count(5)
+                    expect(page.get_by_role("button",name="Save identity")).to_have_count(0)
                     with tempfile.TemporaryDirectory() as tmp:
                         png=Path(tmp)/"appearance.png"
                         png.write_bytes(urlopen(page.locator("#frame").evaluate("i=>i.src")).read())

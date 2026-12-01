@@ -35,6 +35,11 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 <section><video id="video" controls preload="metadata" aria-label="Source recording"></video>
 <a id="document" hidden target="_blank" rel="noopener">Open source document</a>
 <p id="chosen" aria-live="polite"></p><figure hidden><figcaption>Saved source frame</figcaption><span class="picture"><img id="frame" alt="Frame used for this observation"><span hidden id="box"></span></span></figure>
+<section id="identity" hidden><h2>Reviewed identity</h2><output></output>
+<div id="identity-actions"><label for="identity-person">Person</label><select id="identity-person"></select>
+<label hidden id="identity-new">New name<input id="identity-name" maxlength="160"></label>
+<button id="identity-save">Save identity</button><button id="identity-undo">Undo last assignment</button></div>
+<details><summary>Assignment history</summary><ol></ol></details></section>
 <button hidden id="compare">Find this object in other recordings</button>
 <label id="saved-label" hidden>Reviewed references<select id="saved"></select></label>
 <section hidden id="sightings"><h2>Object sightings</h2><button id="anchor"></button>
@@ -50,8 +55,22 @@ let monthResult=null,monthViews=[],canSaveViews=false;
 function time(t){return new Date(Math.max(0,t)*1000).toISOString().slice(11,23)}
 async function get(path){const r=await fetch(path);if(!r.ok)throw Error('Evidence could not be loaded.');return r.json()}
 function err(e){byId('status').textContent=e.message}
-async function show(row,button,withinComparison=false){
+let playbackInterval=null;
+function stopAtIntervalEnd(){
+ if(playbackInterval && !player.paused && !player.seeking && player.currentTime>=playbackInterval.end){
+   player.pause();player.currentTime=playbackInterval.end;
+ }
+}
+player.addEventListener('timeupdate',stopAtIntervalEnd);
+player.addEventListener('play',()=>{
+ if(playbackInterval && (player.currentTime<playbackInterval.start || player.currentTime>=playbackInterval.end)){
+   player.currentTime=playbackInterval.start;
+ }
+});
+async function show(row,button,withinComparison=false,interval=null){
+ playbackInterval=interval;
  selected=row;
+ refreshIdentity(row).catch(err);
  if(!withinComparison)closeComparison();
  byId('compare').hidden=withinComparison||row.kind!=='object';
  const n=++serial;const switched=record.value!==row.recording;record.value=row.recording;player.pause();
@@ -85,6 +104,39 @@ function render(rows){hits.replaceChildren();byId('status').textContent=rows.len
  for(const r of rows){const li=document.createElement('li'),b=document.createElement('button'),m=document.createElement('span');
  m.className='meta';m.textContent=time(r.start)+' · '+r.kind+(r.reviewed?' · reviewed':'');
  b.append(m,document.createTextNode(r.text||'Open source evidence'));b.onclick=()=>show(r,b).catch(err);li.append(b);hits.append(li)}}
+let identityRequest=0;
+async function refreshIdentity(row){
+ const n=++identityRequest,panel=byId('identity');
+ panel.hidden=true;
+ if(!row||!['face','voice'].includes(row.kind))return;
+ const state=await get('/identity?id='+encodeURIComponent(row.id));
+ if(n!==identityRequest)return;
+ const select=byId('identity-person'),name=byId('identity-name'),undo=byId('identity-undo'),save=byId('identity-save');
+ const person=state.people.find(p=>p.id===state.person);
+ panel.querySelector('output').textContent=person?.name||'Unknown';
+ select.replaceChildren(new Option('Unknown','unknown'));
+ for(const p of state.people)select.add(new Option(p.name+' (#'+p.id+')',p.id));
+ select.add(new Option('Create person…','new'));select.value=state.person??'unknown';
+ name.value='';select.onchange=()=>{byId('identity-new').hidden=select.value!=='new'};select.onchange();
+ byId('identity-actions').hidden=!state.can_review;
+ const log=panel.querySelector('ol');log.replaceChildren();
+ for(const change of state.history){
+   const li=document.createElement('li');li.textContent=(change.undo_of?'Undo → ':'Assigned → ')+(change.name||'Unknown')+(change.person?' (#'+change.person+')':'');log.append(li);
+ }
+ async function write(change){
+   save.disabled=true;undo.disabled=true;
+   try{
+     const r=await fetch('/review-identity',{method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({id:row.id,revision:state.revision,...change})});
+     if(!r.ok)throw Error('Identity could not be saved. Check the current assignment and try again.');
+     await loadViews();
+     if(monthResult)await browse(new URLSearchParams(location.search).get('month-view'));
+   }catch(e){err(e)}finally{if(n===identityRequest)await refreshIdentity(row)}
+ }
+ save.disabled=false;undo.disabled=!state.undo;
+ save.onclick=()=>write(select.value==='new'?{name:name.value}:{person:select.value});
+ undo.onclick=()=>write({undo:true});panel.hidden=false;
+}
 function drawBox(){
  const box=byId('box'),img=byId('frame');
  if(!visibleBox||!img.naturalWidth){box.hidden=true;return}
@@ -171,13 +223,14 @@ function renderMonth(data){
    const li=document.createElement('li'),heading=document.createElement('strong'),meta=document.createElement('span');
    heading.textContent=names.get(row.recording)||row.recording;
    meta.className='meta';meta.textContent=(data.month_label||data.label)+' · Day unresolved';li.append(heading,meta);
+   if(row.interval)meta.textContent+=' · '+time(row.interval.start)+' – '+time(row.interval.end);
    for(const face of row.appearances||[]){
      const b=document.createElement('button');b.textContent='Appearance · '+data.person.name+' · '+time(face.start);
-     b.onclick=()=>show(face,b).catch(err);li.append(b);
+     b.onclick=()=>show(face,b,false,row.interval).catch(err);li.append(b);
    }
    for(const [title,source] of [['Spoken',row.spoken],['On screen',row.on_screen]]){
      const b=document.createElement('button');b.textContent=title+' · '+source.date+' · '+time(source.start);
-     b.onclick=()=>show(source,b).catch(err);li.append(b);
+     b.onclick=()=>show(source,b,false,row.interval).catch(err);li.append(b);
    }
    hits.append(li);
  }
@@ -217,7 +270,7 @@ document.addEventListener('filming-review-changed',()=>{
 });
 record.onchange=()=>{closeComparison();byId('compare').hidden=true;++serial;if(pendingMedia)pendingMedia.abort();player.pause();player.removeAttribute('src');
  player.load();player.hidden=true;byId('document').hidden=true;byId('frame').closest('figure').hidden=true;
- byId('chosen').textContent='';leaveView();setKind('text');query.value='';browse().catch(err)};
+ refreshIdentity(null);byId('chosen').textContent='';leaveView();setKind('text');query.value='';browse().catch(err)};
 document.querySelector('form').onsubmit=e=>{e.preventDefault();leaveView();browse().catch(err)};
 get('/recordings').then(async rows=>{for(const r of rows){const opt=new Option(r.name,r.id);opt.dataset.type=r.type;record.add(opt);names.set(r.id,r.name)}
  await loadViews();

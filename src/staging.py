@@ -106,9 +106,10 @@ def ingest(exe, root, source):
     profile = os.environ.get("GOODQ_PROFILE", "multimodal")
     if profile not in ("core", "multimodal"):
         raise ValueError("unknown processing profile")
+    asr = os.environ.get("GOODQ_ASR_VARIANT","medium")
     policy = {"application": app, "device": device, "profile":profile,
-              "asr":os.environ.get("GOODQ_ASR_VARIANT","medium"),
-              "speech_gate":os.environ.get("GOODQ_SPEECH_GATE","vad"),
+              "asr":asr,
+              "speech_gate":os.environ.get("GOODQ_SPEECH_GATE","supported" if asr=="large_v3" else "vad"),
               "voice_exemplars":bool(os.environ.get("GOODQ_VOICE_MODEL")),"version": 3}
     key = hashlib.sha256((sha + json.dumps(policy, sort_keys=True)).encode()).hexdigest()
     folder = job_dir(root, key)

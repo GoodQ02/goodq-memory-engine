@@ -15,6 +15,19 @@ These measurements describe runs on a Windows workstation with a GeForce RTX 407
 
 The film and subtitle scores can be reproduced with `tests/subtitle_comparison.py`. For speaker turns run `python tests/ami_comparison.py REFERENCE.rttm JOB/speakers.json`. User recordings are excluded from public qualification.
 
+## Speech on the frozen comparison inputs
+
+`tests/speech_path.py EXE FIXTURES REFERENCES NEW_OUTPUT` runs fresh ingestion and promotion, reopens the library and checks the published transcript, timed words and search hits. It verifies the hashes of the three frozen media files and both independent references. `tests/speech_music.py` generates the CC0 instrumental and mixes the same track under a known eight-word sentence. Configure the pinned large-v3 weights with `GOODQ_ASR_VARIANT=large_v3` and `GOODQ_DEVICE=cuda` to select the supported-speech gate.
+
+| Measure | Earlier rebuild, medium | Dev baseline | Rebuild, large-v3 |
+| --- | ---: | ---: | ---: |
+| Clean AMI sequence edits, 153 reference words | 45 | 37 | 37 |
+| +5 dB noisy AMI sequence edits, same reference | 97 | 81 | 77 |
+| Film reference words within one second of subtitle cue | 224/335 | 263/335 | 266/335 |
+| Noisy “plain text file” in the first five results | Miss | Miss | Hit at 0.52 s |
+
+The music-only control yielded zero words. The same instrumental with narration yielded all eight scripted words and no extras. The three speech stages took 10.2 s, 10.9 s and 33.8 s for the clean meeting, noisy meeting and film respectively. The earlier medium stages took 5.9 s, 5.8 s and 11.1 s on the same machine. Each timing includes audio extraction and worker startup. Ingest through promotion for the five new inputs totaled 10m 02s, with a sampled whole-device peak of 12.50 GiB on the 16 GiB card. That workload differs from the earlier six-file timing. The frozen inputs were used when choosing the processing settings. Independent recordings are needed to estimate generalization.
+
 ## Cross-recording tracking and identity
 
 Two sampled frames from the March address also show the same presenter, necktie and chair. The pipeline linked all three across 4.97 seconds. A fourth track mislabeled part of a flag as a tie. The object and track IDs preserve that error for inspection.
@@ -31,7 +44,9 @@ The library-wide reviewed-month test uses four original CC0 recordings. In the r
 
 For the person filter, two constructed recordings share the same synthetic June 1994 review and conflicting days. One contains a silent archival insert from the public-domain March 14, 2009 White House address. The other only names Barack Obama in synthetic speech. After assigning the reviewed face in the insert, saving the person filter and restarting the reader, the appearance opened at 5 seconds. Its saved frame matched a separate decode. The filtered result also retained the two date citations and month-only precision. `tests/person_month_fixtures.py` and `tests/person_month_reader.py` reproduce this case.
 
-The packaged reader at `d4f643aa` repeated the person-filter test in a disposable backup. Four June recordings appeared before filtering and one remained afterward. On reopening, the browser played the appearance at 5.04 seconds, speech at 0.88 and overlay at 10.04. The stored day remained unset. The test creates the identity assignment through the CLI before opening the reader.
+The initial packaged reader at `d4f643aa` required a CLI assignment. The current `tests/person_month_reader.py` starts with an unknown face and performs assignment, correction and undo in the browser. After restart, the saved view showed one of four June recordings, the five-entry history and the matching saved frame. Its three playback targets were 5.00, 0.85 and 10.00 seconds. A separately reviewed narrator reopened as voice evidence and yielded zero appearances in the June person search.
+
+The public compilation made by `tests/interval_fixture.py` joins the archival June clip to a July segment that only speaks the name. The final package ingested it into an empty library with large-v3. In `tests/interval_reader.py`, the reviewer assigned the unknown face in the browser and filed each conflicting date pair against its own 14-second interval. The reopened person views returned one result for June and zero for July. Playback opened the appearance at 5.04 s, speech at 0.80 s and overlay at 10.04 s, and stopped at the June boundary. The disputed day stayed unset. The earlier medium speech fixture also passed with a spoken playback time of 0.88 s.
 
 ## Installation and library recovery
 
@@ -47,4 +62,4 @@ Exact logical removal was tested against a restored disposable library using the
 
 ## Open release gates
 
-Additional qualification covers speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a clean install on a second disconnected Windows host. [Scope and acceptance tests](PARITY.md)
+Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a clean install on a second disconnected Windows host. [Scope and acceptance tests](PARITY.md)

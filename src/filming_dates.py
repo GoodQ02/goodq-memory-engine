@@ -67,8 +67,10 @@ def _matching_decisions(db, condition, args):
         for key, value in (("spoken_id","spoken_date"), ("overlay_id","overlay_date")):
             original = db.execute(catalog.SELECT + " WHERE e.id=?", (row[key],)).fetchone()
             sources.append(candidate(original, [row[value]]))
-        yield row["recording"], decision(sources[0], row["spoken_date"], sources[1], row["overlay_date"],
-                                         row["year"], row["month"])
+        item = decision(sources[0], row["spoken_date"], sources[1], row["overlay_date"], row["year"], row["month"])
+        if "start_seconds" in row.keys() and row["start_seconds"] is not None:
+            item["interval"] = {"start":row["start_seconds"], "end":row["end_seconds"]}
+        yield row["recording"], item
 
 
 def _month(query):
@@ -173,7 +175,13 @@ def search_month(root, query, person_id=None, *, saved=False):
             if person:
                 if key not in faces:
                     faces[key] = _reviewed_faces(db,key,person)
-                item["appearances"] = faces[key]
+                matching = faces[key]
+                if "interval" in item:
+                    bounds = item["interval"]
+                    matching = [f for f in matching if bounds["start"] <= f["start"] < bounds["end"]]
+                    if not matching:
+                        continue
+                item["appearances"] = matching
             results.append({"recording":key, **item})
         return {**_view(year,month,person), "results":results}
 
@@ -194,7 +202,7 @@ def read(root, recording):
         return state(db, recording)
 
 
-def review(root, recording, spoken_id, spoken_date, overlay_id, overlay_date, *, remove=False):
+def review(root, recording, spoken_id, spoken_date, overlay_id, overlay_date, start=None, end=None, *, remove=False):
     with closing(catalog.connect(root, True)) as db, db:
         args = (recording, spoken_id, spoken_date, overlay_id, overlay_date)
         if remove:
@@ -215,6 +223,19 @@ def review(root, recording, spoken_id, spoken_date, overlay_id, overlay_date, *,
         if spoken_date[:7] != overlay_date[:7]:
             raise ValueError("the selected observations do not share a month and year")
         shared = date.fromisoformat(spoken_date)
-        db.execute("INSERT OR IGNORE INTO filming_month_reviews VALUES(?,?,?,?,?,?,?)",
-                   (*args, shared.year, shared.month))
-        return decision(sources[0], spoken_date, sources[1], overlay_date, shared.year, shared.month)
+        if start is not None or end is not None:
+            try:
+                start, end = float(start), float(end)
+            except (TypeError, ValueError):
+                raise ValueError("enter both interval bounds in seconds") from None
+            duration = db.execute("SELECT duration FROM published WHERE id=?", (recording,)).fetchone()[0]
+            if not 0 <= start < end <= duration or not all(
+                    start <= s["start"] < end and s["end"] <= end for s in sources):
+                raise ValueError("interval must include both source moments and fit the recording")
+        db.execute("""INSERT INTO filming_month_reviews(recording,spoken_id,spoken_date,overlay_id,overlay_date,
+                   year,month,start_seconds,end_seconds) VALUES(?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(recording,spoken_id,spoken_date,overlay_id,overlay_date) DO UPDATE SET
+                   start_seconds=excluded.start_seconds,end_seconds=excluded.end_seconds
+                   WHERE excluded.start_seconds IS NOT NULL""", (*args,shared.year,shared.month,start,end))
+        return next(d for d in saved_decisions(db, recording)
+                    if (d["spoken"]["id"],d["spoken"]["date"],d["on_screen"]["id"],d["on_screen"]["date"]) == args[1:])

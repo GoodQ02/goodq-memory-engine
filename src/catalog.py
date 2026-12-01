@@ -51,6 +51,10 @@ def connect(root, write=False):
                 year INTEGER NOT NULL CHECK(year BETWEEN 1 AND 9999),
                 month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
                 PRIMARY KEY(recording,spoken_id,spoken_date,overlay_id,overlay_date))""")
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(filming_month_reviews)")}
+            if "start_seconds" not in columns:
+                db.execute("ALTER TABLE filming_month_reviews ADD COLUMN start_seconds REAL")
+                db.execute("ALTER TABLE filming_month_reviews ADD COLUMN end_seconds REAL")
             db.execute("""CREATE INDEX IF NOT EXISTS reviewed_month_lookup
                           ON filming_month_reviews(year,month,recording)""")
             db.execute("""CREATE TABLE IF NOT EXISTS saved_month_views(
@@ -62,6 +66,11 @@ def connect(root, write=False):
                 month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
                 person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
                 PRIMARY KEY(year,month,person_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS identity_history(
+                revision INTEGER PRIMARY KEY, evidence TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+                previous INTEGER REFERENCES people(id), person INTEGER REFERENCES people(id),
+                undo_of INTEGER UNIQUE REFERENCES identity_history(revision) ON DELETE CASCADE)""")
+            db.execute("CREATE INDEX IF NOT EXISTS identity_by_evidence ON identity_history(evidence,revision)")
             db.execute("CREATE INDEX IF NOT EXISTS assignments_by_person ON assignments(person,id)")
             db.execute("""CREATE TABLE IF NOT EXISTS sighting_reviews(
                 reference TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
@@ -265,17 +274,62 @@ def people(root):
             JOIN published ON published.id=evidence.recording) a ON a.person=p.id GROUP BY p.id ORDER BY p.name,p.id""")]
 
 
-def assign(root,evidence,person_id):
+def _identity(db, evidence):
+    row = db.execute("""SELECT a.person FROM evidence e JOIN published p ON p.id=e.recording
+        LEFT JOIN assignments a ON a.id=e.id WHERE e.id=? AND e.kind IN ('face','voice')""",(evidence,)).fetchone()
+    if row is None:
+        raise ValueError("choose a published face or voice")
+    history = []
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='identity_history'").fetchone():
+        history = [dict(h) for h in db.execute("""SELECT h.revision,h.previous,h.person,h.undo_of,
+            p.name FROM identity_history h LEFT JOIN people p ON p.id=h.person
+            WHERE h.evidence=? ORDER BY h.revision DESC""",(evidence,))]
+    undone = {h["undo_of"] for h in history if h["undo_of"] is not None}
+    undo = next((h for h in history if h["undo_of"] is None and h["revision"] not in undone), None)
+    return {"person":row[0], "revision":history[0]["revision"] if history else 0,
+            "history":history, "undo":undo}
+
+
+def identity(root, evidence):
+    with closing(connect(root)) as db, db:
+        db.execute("BEGIN")
+        state = _identity(db,evidence)
+        state["people"] = [dict(p) for p in db.execute("SELECT id,name FROM people ORDER BY name,id")]
+        return state
+
+
+def assign(root, evidence, person_id, *, revision=None, new_name=None, undo=False):
     with closing(connect(root,True)) as db, db:
-        row=db.execute("SELECT kind FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=?",(evidence,)).fetchone()
-        if not row or row[0] not in ("face","voice"):
-            raise ValueError("assignment requires a face or voice observation")
-        if person_id=="unknown":
-            db.execute("DELETE FROM assignments WHERE id=?",(evidence,))
-        else:
-            db.execute("INSERT INTO assignments VALUES(?,?) ON CONFLICT(id) DO UPDATE SET person=excluded.person",
-                       (evidence,int(person_id)))
-    return {"id":evidence,"person":person_id}
+        current = _identity(db,evidence)
+        if revision is not None and current["revision"] != revision:
+            raise ValueError("this identity has changed")
+        target = None
+        reverted = None
+        if undo:
+            prior = current["undo"]
+            if prior is None:
+                raise ValueError("no assignment to undo")
+            target, reverted = prior["previous"], prior["revision"]
+        elif new_name is not None:
+            if not isinstance(new_name,str) or not new_name.strip():
+                raise ValueError("a reviewed name is required")
+            target = db.execute("INSERT INTO people(name) VALUES(?)",(new_name.strip(),)).lastrowid
+        elif person_id != "unknown":
+            row = db.execute("SELECT id FROM people WHERE id=?",(person_id,)).fetchone()
+            if row is None:
+                raise ValueError("unknown person")
+            target = row[0]
+        if target != current["person"]:
+            if target is None:
+                db.execute("DELETE FROM assignments WHERE id=?",(evidence,))
+            else:
+                db.execute("""INSERT INTO assignments VALUES(?,?) ON CONFLICT(id)
+                    DO UPDATE SET person=excluded.person""",(evidence,target))
+            db.execute("INSERT INTO identity_history(evidence,previous,person,undo_of) VALUES(?,?,?,?)",
+                       (evidence,current["person"],target,reverted))
+    if revision is None and not undo and new_name is None:
+        return {"id":evidence,"person":person_id}
+    return {"id":evidence,"person":target if target is not None else "unknown"}
 
 
 def appearances(root,person_id):

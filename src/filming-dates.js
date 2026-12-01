@@ -35,10 +35,10 @@
     sources.append(group);
     return {select,current};
   }
-  async function write(path, recording, spoken, overlay) {
+  async function write(path, recording, spoken, overlay, bounds={}) {
     const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({recording, spoken_id:spoken.row.id, spoken_date:spoken.date,
-        overlay_id:overlay.row.id, overlay_date:overlay.date})});
+        overlay_id:overlay.row.id, overlay_date:overlay.date,...bounds})});
     if (!r.ok) throw Error('The filming date decision could not be saved.');
     document.dispatchEvent(new Event('filming-review-changed'));
     if (record.value === recording) await refresh();
@@ -53,6 +53,7 @@
     for (const d of data.decisions) {
       const item = document.createElement('section');
       item.append(element('h3', monthName(d.parts.year,d.parts.month)), element('p','Reviewed filming month · Day unresolved'));
+      if(d.interval)item.append(element('p',time(d.interval.start)+' – '+time(d.interval.end)));
       for (const [label,row] of [['Spoken',d.spoken],['On screen',d.on_screen]]) {
         item.append(button(label+' · '+row.date+' · '+time(row.start), () => inspect(row)));
       }
@@ -68,9 +69,21 @@
       status.textContent = 'A spoken date and an on-screen date are needed to file a shared month.';
       return;
     }
+    const limit=document.createElement('input');limit.type='checkbox';
+    const toggle=element('label','Limit to a recording interval');toggle.prepend(limit);
+    const fields=document.createElement('div');fields.hidden=true;
+    function seconds(label){
+      const input=document.createElement('input');input.type='number';input.min='0';input.step='any';
+      const caption=element('label',label);caption.append(input);fields.append(caption);return input;
+    }
+    const start=seconds('Start (seconds)'),end=seconds('End (seconds)');
+    limit.onchange=()=>{fields.hidden=!limit.checked;update()};
+    start.oninput=end.oninput=()=>update();
+    if(data.can_review)sources.append(toggle,fields);
     const save = button('Save month and year', async () => {
       save.disabled = true;
-      try { await write('/review-month',recording,a.current(),b.current()); }
+      try { await write('/review-month',recording,a.current(),b.current(),
+        limit.checked?{start:start.valueAsNumber,end:end.valueAsNumber}:{}); }
       finally { update(); }
     });
     if (data.can_review) sources.append(save);
@@ -80,7 +93,9 @@
       const shared=left.slice(0,7)===right.slice(0,7);
       const exists=data.decisions.some(d=>d.spoken.id===a.current().row.id && d.spoken.date===left &&
         d.on_screen.id===b.current().row.id && d.on_screen.date===right);
-      save.disabled=!shared || exists;
+      const validBounds = [a.current(),b.current()].every(s=>s.row.start>=start.valueAsNumber &&
+        s.row.start<end.valueAsNumber && s.row.end<=end.valueAsNumber);
+      save.disabled=!shared || (limit.checked ? !validBounds || start.valueAsNumber<0 : exists);
       status.textContent=!shared ? 'The selected dates have different months or years.' :
         (left!==right ? 'The days disagree. ' : '')+'Shared month: '+monthName(Number(left.slice(0,4)),Number(left.slice(5,7)))+'.';
     }

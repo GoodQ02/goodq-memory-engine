@@ -30,17 +30,35 @@ fn import(db: &Path, source: &Path, times: &[String]) -> Result<Vec<i64>> {
             .entry(pts)
             .or_insert_with(|| dir.path().join(format!("{pts}.png")));
     }
-    if frames.is_empty() {
-        frames = timeline.sample(&source, dir.path())?;
+    let supplemental = if frames.is_empty() {
+        let (regular, supplemental) = timeline.sample(&source, dir.path())?;
+        frames = regular;
+        supplemental
     } else {
         media::decode(&source, timeline.video(), &frames, dir.path())?;
-    }
+        BTreeMap::new()
+    };
     media::execute(
         python
             .args(["-I", "-c", include_str!("ocr_worker.py")])
             .arg(dir.path()),
     )?;
-    let ocr = serde_json::from_slice(&fs::read(dir.path().join("ocr.json"))?)?;
+    let mut ocr: library::Ocr = serde_json::from_slice(&fs::read(dir.path().join("ocr.json"))?)?;
+    // Only supplemental frames must earn their storage and downstream inference cost.
+    // Regular scene/cadence frames and explicitly requested blanks are always retained.
+    for (pts, path) in supplemental {
+        let key = pts.to_string();
+        if ocr
+            .frames
+            .get(&key)
+            .context("missing supplemental OCR result")?
+            .is_empty()
+        {
+            ocr.frames.remove(&key);
+        } else {
+            frames.insert(pts, path);
+        }
+    }
     ensure!(source_hash(&source)? == sha, "source changed during import");
     library::store(db, &source, &sha, timeline.video(), &frames, ocr)
 }

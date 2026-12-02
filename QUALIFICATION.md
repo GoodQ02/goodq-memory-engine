@@ -2,6 +2,20 @@
 
 These measurements describe runs on a Windows workstation with a GeForce RTX 4070 Ti SUPER and 16 GiB of GPU memory. The fixtures are obtained separately from the application. These are individual fixture trials. The six-file comparison with dev used a separate run. [Feature parity and head-to-head measurements](PARITY.md)
 
+## Brief title recovery and full-film cost
+
+On the generated 25 fps COPPER LANTERN card, text appears only on frames 58–65 (zero-based). Automatic ingest and promotion produced one OCR hit. A fresh browser opened and played frame 62 at 2.48 s. The saved image matched an independent source decode. All 242 blank frames returned zero OCR regions in a separate explicit-import control. The original sampler at `5973d30e` missed the title. Reproduce with `python tests/brief_overlay.py EXE` using the configured workers, Playwright and Chrome.
+
+A same-machine rerun of the complete 734-second *Tears of Steel* film used separate empty libraries, the same offline workers and CUDA large-v3 supported speech. Each column is one run with preinstalled models.
+
+| Single-film library | Original sampler | Change-triggered sampler |
+| --- | ---: | ---: |
+| Ingest and promotion | 413.24 s | 423.48 s |
+| Retained library | 60.86 MiB | 61.31 MiB |
+| Stored frames / OCR regions | 199 / 529 | 204 / 539 |
+
+The 199 original timestamps, PNG digests and OCR results matched in both libraries. Five additional frames contributed ten OCR regions, including the opening credit “Blender Foundation Presents” at 2.833 s. The additional sampling qualifies near-still picture changes. Brief text over moving footage remains unqualified.
+
 ## Ingestion and retrieval
 
 | Fixture and independent reference | Result |

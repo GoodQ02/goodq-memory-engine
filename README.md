@@ -32,7 +32,7 @@ Open the printed loopback address. Ingest writes checksummed artifacts under a c
 | Withdraw a recording | `withdraw LIB JOB` hides it from search and playback. Promoting the job again restores visibility. |
 | Remove one recording | `forget LIB JOB SOURCE_SHA256` deletes the catalog entries and owned job artifacts. Its scope is the selected library. Source files and independent backups are separate. An interrupted removal can be retried with the same ID and hash. |
 
-For an exact-frame OCR library, pass times in milliseconds from the first displayed picture. `import example.sqlite input.mp4 0 850`, `search example.sqlite ORBIT` and `open example.sqlite FRAME_ID output.png` use the standalone SQLite file. `frames example.sqlite` reports stream, presentation timestamp, time base and hashes. A full video ingest samples visual changes and adds a frame at intervals of about five seconds. Use exact-frame import to inspect shorter events between samples.
+For an exact-frame OCR library, pass times in milliseconds from the first displayed picture. `import example.sqlite input.mp4 0 850`, `search example.sqlite ORBIT` and `open example.sqlite FRAME_ID output.png` use the standalone SQLite file. `frames example.sqlite` reports stream, presentation timestamp, time base and hashes. A full video ingest samples scene changes and adds a frame about every five seconds. When a changed picture stays nearly still for at least 160 ms and falls between those samples, ingest also checks a frame near the middle of that interval. Text over moving footage can still fall between samples.
 
 ## Runtime and models
 
@@ -91,6 +91,6 @@ To review cross-recording object sightings, run `goodq.exe serve-review LIB`. Op
 
 ## Verification
 
-Run `cargo test --locked --offline`, then `python tests/generated_ocr.py --cli target/release/goodq.exe` and `python tests/test_library.py target/release/goodq.exe` with the workers configured. The fixture generator uses an FFmpeg build with Flite, drawtext and libx264. The tests create an original movie, exercise a failed stage and retry, compare exact decoded pixels, reopen, correct, withdraw, restore and back up the library. See [public fixture results](QUALIFICATION.md) for measurements on independent recordings.
+Run `cargo test --locked --offline`, then `python tests/generated_ocr.py --cli target/release/goodq.exe` and `python tests/test_library.py target/release/goodq.exe` with the workers configured. The fixture generator uses an FFmpeg build with Flite, drawtext and libx264. The tests create an original movie, exercise a failed stage and retry, compare exact decoded pixels, reopen, correct, withdraw, restore and back up the library. Run `python tests/brief_overlay.py target/release/goodq.exe` with Playwright and Chrome to verify the eight-frame title through automatic ingest, browser search and playback after reopening. See [public fixture results](QUALIFICATION.md) for measurements on independent recordings.
 
 This branch is a release candidate in development. Earlier GoodQ production stores use a different schema. Keep a separate library for the rebuild. See the [feature comparison with dev](PARITY.md) for verified workflows, remaining gaps and proposed acceptance tests.

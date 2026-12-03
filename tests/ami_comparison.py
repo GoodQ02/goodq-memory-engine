@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 
-def compare(rttm, turns):
+def compare(rttm, turns, *, details=False):
     reference = []
     for line in rttm.splitlines():
         _, _, _, start, duration, _, _, speaker, *_ = line.split()
@@ -29,12 +29,17 @@ def compare(rttm, turns):
             for j in h:
                 overlap[i,j] = overlap.get((i,j),0) + dt
     labels = refs + [None]*max(0,len(speakers)-len(refs))
-    best = max(sum(overlap.get(pair,0) for pair in zip(assignment,speakers))
-               for assignment in permutations(labels,len(speakers)))
+    def agreement(assignment):
+        return sum(overlap.get(pair,0) for pair in zip(assignment,speakers))
+    assignment = max(permutations(labels,len(speakers)), key=agreement)
+    best = agreement(assignment)
     confusion = max(0,paired-best)
-    return {"reference_speakers":len(refs),"detected_speakers":len(speakers),
+    metrics = {"reference_speakers":len(refs),"detected_speakers":len(speakers),
             "reference_speaker_seconds":total,"miss_seconds":miss,"false_alarm_seconds":alarm,
             "confusion_seconds":confusion,"diarization_error_rate":(miss+alarm+confusion)/total}
+    if details:
+        metrics["mapping"] = dict(zip(speakers, assignment))
+    return metrics
 
 
 if __name__ == "__main__":

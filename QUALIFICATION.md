@@ -106,6 +106,23 @@ To reproduce the seven-scene test, run `python tests/voice_fixtures.py test-clea
 
 On the music-only control the packaged importer returned zero voices and no speech. The same music under the synthetic bicycle line yielded one voice and the line. The one-minute AMI meeting produced three of four annotated speakers and a 25.13% diarization error rate. Short or overlapping speakers remain a production gap. A deliberately invalid verifier file failed the speaker stage and prevented promotion. Restoring the qualified graph let the same job resume, produce a verified voice and promote successfully.
 
+## AMI short-turn follow-up
+
+The independent EN2002d reference attributes “Okay” (26.750–27.110 s) and “Are we done?” (28.370–28.740 s) to FEO072. The second interval overlaps FEO070 in the reference. The following scores include overlapping speech, use no collar and apply one speaker mapping across the entire 60-second recording.
+
+| Input and run | Speakers | FEO072 coverage | DER | Miss / false alarm / confusion (speaker-seconds) | Speaker stage | Total ingest |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| Archived dev output, same excerpt | 2 | 0 / 0.730 s | 27.89% | 2.066 / 3.289 / 7.630 | Unmeasured | Unmeasured per clip |
+| Previous rebuild, excerpt | 3 | 0 / 0.730 s | 25.13% | 6.180 / 4.281 / 1.236 | 13.27 s | 54.59 s |
+| Full attention, excerpt | 3 | 0 / 0.730 s | 23.56% | 4.810 / 4.539 / 1.616 | 2.41 s | 44.67 s |
+| Excerpt with three minutes of preceding mono audio | 4 | 0.730 / 0.730 s | 24.70% | 5.672 / 4.221 / 1.603 | 56.61 s | 98.28 s |
+
+Each rebuild timing comes from one serial ingest into a separate empty library on the reference workstation. The archived dev score uses its saved scene starting at zero, verified against the same source hash. The context-assisted result attributed 1.566 seconds to the fourth speaker in two turns. Of this, 0.836 seconds lay outside the reference turns. It omitted FEO070 throughout the 0.370-second annotated overlap. The fourth speaker had too little exclusive speech for a cross-recording voice exemplar. The isolated excerpt recovered MEE073's 14.680–14.880 s turn using full attention.
+
+To reproduce the context check, extract samples 31,240,000 through 35,080,000 (end exclusive) from the 16 kHz EN2002d headset mix as mono PCM16 WAV. Ingest the frozen AMI video excerpt with `--speaker-context CONTEXT.wav 180000`, promote it, then run `python tests/ami_context_reader.py GOODQ_EXE LIBRARY AMI_RTTM`. The check reopens both reader modes, verifies the source digest and checks that audio decodes across both reference intervals. The RTTM is used only by the scorer. [AMI corpus and recordings](https://groups.inf.ed.ac.uk/ami/download/)
+
+The seven public reader clips again returned six correct partners and zero suggestions for the unpaired reader in both reader modes. Speaker processing summed to 11.38 seconds, down from 29.99 in the previous qualification. Total ingest summed to 264.32 seconds, up from 236.32 in that earlier run. On fresh music controls, the instrumental produced zero turns, voices and transcript segments. Speech under the same music produced one voice and the bicycle sentence. Together those two ingests took 43.73 seconds. A context offset one second early failed the speaker stage and blocked promotion.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

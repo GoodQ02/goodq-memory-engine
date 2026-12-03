@@ -65,7 +65,7 @@ fn import(db: &Path, source: &Path, times: &[String]) -> Result<Vec<i64>> {
 
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
-    let usage = "goodq COMMAND LIBRARY [arguments]\n  ingest LIB FILE | promote LIB JOB | recordings LIB | timeline LIB JOB\n  find|similar|semantic|sounds|ask LIB QUERY | serve LIB [PORT]\n  correct LIB ID TEXT | reindex LIB | relink LIB JOB FILE | withdraw|export LIB JOB | backup LIB NEW_FOLDER | related LIB ID | forget LIB JOB SOURCE_SHA256\n  person LIB NAME | people LIB | assign LIB FACE PERSON|unknown | appearances LIB PERSON | matches LIB FACE_OR_VOICE | event LIB TITLE EVIDENCE...\n  import OCR.sqlite VIDEO [MS...] | frames OCR.sqlite | search OCR.sqlite TEXT | open OCR.sqlite FRAME_ID OUTPUT.png";
+    let usage = "goodq COMMAND LIBRARY [arguments]\n  ingest LIB FILE [--speaker-context ORIGINAL.wav START_MS] | promote LIB JOB | recordings LIB | timeline LIB JOB\n  find|similar|semantic|sounds|ask LIB QUERY | serve LIB [PORT]\n  correct LIB ID TEXT | reindex LIB | relink LIB JOB FILE | withdraw|export LIB JOB | backup LIB NEW_FOLDER | related LIB ID | forget LIB JOB SOURCE_SHA256\n  person LIB NAME | people LIB | assign LIB FACE PERSON|unknown | appearances LIB PERSON | matches LIB FACE_OR_VOICE | event LIB TITLE EVIDENCE...\n  import OCR.sqlite VIDEO [MS...] | frames OCR.sqlite | search OCR.sqlite TEXT | open OCR.sqlite FRAME_ID OUTPUT.png";
     if args == ["--help"] || args == ["-h"] {
         println!("{usage}");
         println!(

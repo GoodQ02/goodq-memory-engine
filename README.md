@@ -66,6 +66,8 @@ Set the following variables in the calling process. Model variables refer to unp
 
 Standalone audio uses speech, anonymous local speaker turns and sound windows. Images use the visual pipeline. PDF page evidence comes from the embedded text layer. Named identity is an explicit assignment. Speaker numbers belong to one recording. Scene membership records temporal overlap. Model captions and candidate similarities remain separately identifiable.
 
+When a short clip comes from a longer recording, the speaker stage can use the surrounding conversation. Run `goodq ingest LIB CLIP --speaker-context ORIGINAL.wav START_MS`, where the offset locates the first decoded audio sample of the clip in a local 16 kHz mono PCM16 WAV. Ingest verifies the entire excerpt sample-for-sample and records the context file hash and offset in the job policy. Only turns inside the excerpt enter the library. Voice exemplars and playback use the clip itself. Supplying a context file creates a separate processing job and increases diarization time. Ordinary ingest needs only the clip.
+
 ## Worker setup
 
 Choose the 64-bit Windows builder interpreter and the matching embeddable archive for each worker.

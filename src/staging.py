@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -99,7 +100,26 @@ def checked_job(root, key):
     return folder, job
 
 
-def ingest(exe, root, source):
+def verify_context_audio(clip, context, start_ms):
+    with wave.open(str(clip), "rb") as excerpt, wave.open(str(context), "rb") as original:
+        if any((w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getcomptype())
+               != (16000, 1, 2, "NONE") for w in (excerpt, original)):
+            raise ValueError("speaker context requires 16 kHz mono PCM16 WAV")
+        offset = start_ms * 16
+        remaining = excerpt.getnframes()
+        if not remaining or offset < 0 or offset + remaining > original.getnframes():
+            raise ValueError("excerpt outside speaker context")
+        original.setpos(offset)
+        while remaining:
+            count = min(remaining, 65536)
+            block = excerpt.readframes(count)
+            if len(block) != 2 * count or block != original.readframes(count):
+                raise ValueError("speaker context does not match excerpt PCM")
+            remaining -= count
+        return original.getnframes() / 16000
+
+
+def ingest(exe, root, source, *args):
     source = Path(source).resolve(strict=True)
     sha = digest(source)
     device = os.environ.get("GOODQ_DEVICE", "cpu")
@@ -107,6 +127,14 @@ def ingest(exe, root, source):
     profile = os.environ.get("GOODQ_PROFILE", "multimodal")
     if profile not in ("core", "multimodal"):
         raise ValueError("unknown processing profile")
+    context = None
+    if args:
+        if len(args) != 3 or args[0] != "--speaker-context" or profile != "multimodal":
+            raise ValueError("expected multimodal ingest with --speaker-context ORIGINAL.wav START_MS")
+        context = Path(args[1]).resolve(strict=True)
+        start_ms = int(args[2])
+        if start_ms < 0:
+            raise ValueError("negative speaker context offset")
     asr = os.environ.get("GOODQ_ASR_VARIANT","medium")
     policy = {"application": app, "device": device, "profile":profile,
               "asr":asr,
@@ -116,6 +144,8 @@ def ingest(exe, root, source):
         if not policy["voice_exemplars"]:
             raise ValueError("voice verification requires GOODQ_VOICE_MODEL")
         policy["voice_verifier"] = "ecapa_v1"
+    if context is not None:
+        policy["speaker_context"] = {"sha256": digest(context), "start_ms": start_ms}
     key = hashlib.sha256((sha + json.dumps(policy, sort_keys=True)).encode()).hexdigest()
     folder = job_dir(root, key)
     with job_writer(root, key):
@@ -181,18 +211,31 @@ def ingest(exe, root, source):
                 model = Path(os.environ["GOODQ_DIAR_MODEL"]).resolve(strict=True)
                 if digest(model) != "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1":
                     raise ValueError("unrecognized diarization model")
-                execute(os.environ["GOODQ_DIAR_BIN"], "diarize", wav, "--model", model,
-                        "--device", "cpu", "--format", "json", "-o", out)
-                # The diarizer's last analysis window can extend past the source.
                 with wave.open(str(wav), "rb") as pcm:
                     duration = pcm.getnframes() / pcm.getframerate()
+                diar_input = wav
+                input_duration = duration
+                offset = 0
+                if context is not None:
+                    diar_input = out.parent / "context.wav"
+                    shutil.copyfile(context, diar_input)
+                    if digest(diar_input) != policy["speaker_context"]["sha256"]:
+                        raise ValueError("speaker context changed during ingest")
+                    input_duration = verify_context_audio(wav, diar_input, start_ms)
+                    offset = start_ms / 1000
+                # Full attention is qualified for up to one minute of input on CPU.
+                mode = ["--offline"] if input_duration <= 60 else []
+                execute(os.environ["GOODQ_DIAR_BIN"], "diarize", diar_input, "--model", model,
+                        "--device", "cpu", "--format", "json", "-o", out, *mode)
+                # The diarizer's last analysis window can extend past the source.
                 stream_duration = audio.get("duration")
                 if stream_duration not in (None, "N/A"):
                     duration = min(duration, float(stream_duration))
                 diarized = load(out)
                 bounded = []
                 for turn in diarized["segments"]:
-                    start, end = max(0, turn["start"]), min(duration, turn["end"])
+                    start = max(0, turn["start"] - offset)
+                    end = min(duration, turn["end"] - offset)
                     if start < end:
                         bounded.append({**turn, "start": start, "end": end})
                 diarized["segments"] = bounded
@@ -211,6 +254,8 @@ def ingest(exe, root, source):
             stage("media","json",probe)
             meta=load(folder/"media.json")
             kind=meta["type"]
+            if context is not None and not any(s["codec_type"] == "audio" for s in meta["streams"]):
+                raise ValueError("speaker context requires an audio stream in the excerpt")
             job["source_type"]=kind
             visual=kind in ("video","image")
             if kind=="document":

@@ -11,10 +11,14 @@ def verify(cli, library):
         return json.loads(subprocess.check_output([cli, action, library, query]))
 
     frame = call("similar", "a man in a suit speaking in the White House")[0]
-    assert (frame["kind"], frame["start"]) == ("frame", 5.0), frame
+    # Change-triggered sampling adds several valid source frames inside this insert.
+    timeline = call("timeline", frame["recording"])
+    faces = {r["start"] for r in timeline if r["kind"] == "face"}
+    assert frame["kind"] == "frame" and 4.8 <= frame["start"] <= 8.0 and frame["start"] in faces, frame
     caption = call("semantic", "president obama on the white house")[0]
-    assert (caption["kind"], caption["start"]) == ("caption", 5.0), caption
+    assert caption["kind"] == "caption" and 4.8 <= caption["start"] <= 8.0 and caption["start"] in faces, caption
     assert caption["text"] == "president obama on the white house" and caption["score"] > 0.99
+    assert any(r["kind"] == "caption" and r["start"] == 5.0 and r["text"] == caption["text"] for r in timeline)
 
     sounds = call("sounds", "someone speaking")
     windows = sorted((hit["start"], hit["end"]) for hit in sounds)

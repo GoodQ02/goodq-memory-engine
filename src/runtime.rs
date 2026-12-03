@@ -33,6 +33,7 @@ impl Runtime {
                             | "GOODQ_DIAR_BIN"
                             | "GOODQ_DIAR_MODEL"
                             | "GOODQ_VOICE_MODEL"
+                            | "GOODQ_VOICE_VERIFIER"
                             | "GOODQ_PDFTOTEXT"
                     ),
                     "unrecognized local path setting {key}"

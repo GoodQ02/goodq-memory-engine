@@ -1,7 +1,9 @@
 """Promoted evidence, owner corrections and retrieval across recordings."""
 from contextlib import closing
 from fractions import Fraction
+from functools import cache
 import json
+import math
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -338,18 +340,63 @@ def appearances(root,person_id):
             " JOIN assignments a ON a.id=e.id WHERE a.person=? ORDER BY e.recording,e.start",(int(person_id),))]
 
 
-def matches(root,id_):
+@cache
+def voice_review_policy():
+    return load(Path(__file__).with_name("voice-review.json"))
+
+
+def centered_voice(vector, center):
+    residual = [x - mean for x,mean in zip(vector,center,strict=True)]
+    length = math.sqrt(sum(x*x for x in residual))
+    if not length:
+        return None
+    return [x/length for x in residual]
+
+
+def matches(root,id_,*,voice_suggestions=False):
     with closing(connect(root)) as db:
-        source=db.execute("SELECT detail,kind FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=? AND kind IN ('face','voice')",(id_,)).fetchone()
-        if not source:
+        db.execute("BEGIN")
+        source=db.execute("SELECT detail,kind,recording FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=? AND kind IN ('face','voice')",(id_,)).fetchone()
+        if not source or (voice_suggestions and source["kind"] != "voice"):
             raise ValueError("unknown face or voice")
-        reference=json.loads(source[0])["vector"]
+        source_detail=json.loads(source["detail"])
+        reference=source_detail["vector"]
+        if voice_suggestions:
+            policy = voice_review_policy()
+            reference = centered_voice(reference, policy["center"])
+            verifier = source_detail.get("ecapa_v1")
         ranked=[]
-        for row in db.execute(SELECT+" WHERE e.kind=? AND e.id<>?",(source[1],id_)):
+        best_by_recording={}
+        condition = "e.recording<>?" if voice_suggestions else "e.id<>?"
+        excluded = source["recording"] if voice_suggestions else id_
+        for row in db.execute(SELECT+" WHERE e.kind=? AND "+condition,(source["kind"],excluded)):
             item=unpack(row)
             vector=item["detail"].pop("vector")
-            score=sum(a*b for a,b in zip(reference,vector,strict=True))
-            ranked.append({"similarity":score,**item})
+            verification=item["detail"].pop("ecapa_v1",None)
+            query=reference
+            if voice_suggestions:
+                if verifier is not None and verification is not None:
+                    method,minimum = "ecapa_v1",policy["ecapa_minimum_cosine"]
+                    query,vector = verifier,verification
+                else:
+                    method,minimum = "wespeaker_centered",policy["minimum_cosine"]
+                    vector = centered_voice(vector, policy["center"])
+                if query is None or vector is None:
+                    continue
+            score=sum(a*b for a,b in zip(query,vector,strict=True))
+            hit={"similarity":score,**item}
+            if not voice_suggestions:
+                ranked.append(hit)
+            elif score >= minimum:
+                hit["method"]=method
+                key=item["recording"]
+                # Prefer the verification model when available. Its score and the
+                # legacy score have separate scales.
+                order=(method!="ecapa_v1",-score,item["start"],item["id"])
+                if key not in best_by_recording or order < best_by_recording[key][0]:
+                    best_by_recording[key]=(order,hit)
+        if voice_suggestions:
+            return [hit for _,hit in sorted(best_by_recording.values(),key=lambda pair:pair[0])[:20]]
         return sorted(ranked,key=lambda r:-r["similarity"])[:20]
 
 

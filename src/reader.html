@@ -41,6 +41,9 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 <label hidden id="identity-new">New name<input id="identity-name" maxlength="160"></label>
 <button id="identity-save">Save identity</button><button id="identity-undo">Undo last assignment</button></div>
 <details><summary>Assignment history</summary><ol></ol></details></section>
+<button hidden id="compare-voice">Find this voice in other recordings</button>
+<section hidden id="voice-comparison"><h2>Similar voices</h2><button id="voice-reference"></button>
+<p role="status" id="voice-status"></p><ol id="voice-results"></ol></section>
 <button hidden id="compare">Find this object in other recordings</button>
 <label id="saved-label" hidden>Reviewed references<select id="saved"></select></label>
 <section hidden id="sightings"><h2>Object sightings</h2><button id="anchor"></button>
@@ -74,6 +77,7 @@ async function show(row,button,withinComparison=false,interval=null){
  selected=row;
  refreshIdentity(row).catch(err);
  if(!withinComparison)closeComparison();
+ byId('compare-voice').hidden=withinComparison||row.kind!=='voice';
  byId('compare').hidden=withinComparison||row.kind!=='object';
  const n=++serial;const switched=record.value!==row.recording;record.value=row.recording;player.pause();
  if(switched)record.dispatchEvent(new Event('recording-selected'));
@@ -148,8 +152,25 @@ function drawBox(){
  box.hidden=false;
 }
 byId('frame').onload=drawBox;
-function closeComparison(){++comparison;reference=null;byId('sightings').hidden=true}
+function closeComparison(){++comparison;reference=null;byId('sightings').hidden=true;byId('voice-comparison').hidden=true;byId('compare-voice').hidden=true}
 function label(row){return names.get(row.recording)+' · '+time(row.start)+' · '+row.text}
+byId('compare-voice').onclick=async()=>{
+ const anchor=selected,n=++comparison,status=byId('voice-status'),list=byId('voice-results');
+ byId('voice-comparison').hidden=false;byId('compare-voice').hidden=true;
+ byId('voice-reference').textContent='Reference · '+label(anchor);
+ byId('voice-reference').onclick=()=>show(anchor,null,true).catch(err);
+ list.replaceChildren();status.textContent='Comparing voices…';
+ try{
+   const rows=await get('/voice-suggestions?id='+encodeURIComponent(anchor.id));
+   if(n!==comparison)return;
+   status.textContent=rows.length?'Listen to compare these voices.':'No similar voice found in other recordings.';
+   for(const row of rows){
+     const li=document.createElement('li'),button=document.createElement('button');
+     button.textContent=label(row);button.onclick=()=>show(row,null,true).catch(err);
+     li.append(button);list.append(li);
+   }
+ }catch(e){if(n===comparison){status.textContent=e.message;byId('compare-voice').hidden=false}}
+};
 let savedRequest=0;
 async function loadSaved(){
  const n=++savedRequest,result=await get('/sighting-references');

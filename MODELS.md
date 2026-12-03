@@ -13,3 +13,10 @@ Use these upstream sources to prepare local model directories. Revisions and fil
 | Object detection, face detection and face embeddings | [OpenCV Zoo models](https://github.com/opencv/opencv_zoo/tree/47534e27c9851bb1128ccc0102f1145e27f23f98/models) |
 | Anonymous speaker turns | [NVIDIA Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization/tree/f667ed73aee57d40cc39428eb768b4fd87a0a29e) and [NeMo-Speech.cpp 0.3.0](https://github.com/NVIDIA/NeMo-Speech.cpp/tree/v0.3.0) |
 | Voice exemplars | [WeSpeaker](https://github.com/wenet-e2e/wespeaker) and [sherpa-onnx speaker model releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) |
+| Voice verification | [SpeechBrain ECAPA VoxCeleb, pinned snapshot](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb/tree/0f99f2d0ebe89ac095bcc5903c4dd8f72b367286) |
+
+### Prepare the optional voice verifier
+
+With the pinned snapshot on disk, run `python scripts/export_voice_verifier.py SNAPSHOT NEW_MODEL.onnx` in a conversion environment containing Python 3.10, Torch 2.5.1, SpeechBrain 1.0.3 and ONNX 1.17.0. The script checks the five input files and the complete output graph. The qualified graph is 84,144,397 bytes with SHA-256 `5bf9b97b47947ceb3afd70955d25af90880e384c17b05490fc7446df31b55d67`.
+
+Set `GOODQ_VOICE_VERIFIER` to the graph path alongside `GOODQ_VOICE_MODEL`. The existing Windows ASR worker runs it on CPU with ONNX Runtime (qualified with 1.23.2). Conversion and local inference are separate operations. New jobs record the verifier in their policy. Existing libraries can be opened immediately and use the evidence already present.

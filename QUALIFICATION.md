@@ -86,6 +86,26 @@ The Windows executable imported the public two-month compilation with the new vi
 
 The date and person browser checks observe the frame presented by the seek and then confirm that normal playback advances. This keeps browser scheduling after playback starts from obscuring the source timestamp.
 
+## Cross-recording voice on GOOD-CUBE
+
+The corpus contained seven 24-second clips. Each of three readers supplied two different books, and a fourth reader appeared once. All seven source hashes and six directed partner searches were frozen before ingestion. Dev `a1d5a91a` and the original rebuild `e3314935` used separate empty libraries. Inputs came from the [LibriSpeech ASR corpus](https://www.openslr.org/12/).
+
+| Configuration | Correct partner first | Unpaired reader | Ingest and promotion | Library size |
+|---|---:|---|---:|---:|
+| Dev, retained scene samples | 6/6 | No match | 762.78 s | 282.44 MiB |
+| Original rebuild, raw nearest voices | 5/6 | Wrong voice ranked first | 299.65 s | 2.46 MiB |
+| Rebuild with portable verifier, reader suggestions | 6/6 | Zero suggestions | 240.84 s | 2.15 MiB |
+
+Every paired result opened the correct recording and played audio in Chrome in two fresh reader processes. The test checked the served files against the frozen hashes. Raw and reviewed rankings remained separate from identity assignment. Five original speaker turns extended 10 ms beyond the clips; fresh turns stayed within their streams. The original captioner described a white border in all 42 spatially uniform frames. Fresh ingestion produced zero captions on those frames, retained their visual evidence and preserved all seven spoken transcripts and timestamps. The mixed archival scene still returned its caption and face within the known insert.
+
+Costs are one serial run per arm on GOOD-CUBE with preinstalled models. Retained library sizes exclude the shared workers, fixtures and the 80.25 MiB verification model. Dev's first attempt lost the WSL audio worker and yielded no voice samples. The timed repeat recovered seven, with a degraded overall receipt and six pending vector payload deliveries after reconciliation. Its persisted graph combined the first two readers in one pattern. Its individual scene embeddings are the quality comparator in the table. A library created before the new verifier recovered four of the six partners as qualified reader suggestions without re-ingestion.
+
+The speaker-worker checks used separate readers. With 17 calibration pairs, the ECAPA floor of 0.40 retained all 34 partners with no impostor above the floor. In eight reserved pairs, all 16 partners ranked first and two queries included an additional incorrect voice. In a separate 28-recording development corpus, all 24 partners ranked first, four unpaired readers had zero suggestions and three paired queries also returned a wrong lower-ranked voice. These are clean English audiobook results. Names still require review.
+
+To reproduce the seven-scene test, run `python tests/voice_fixtures.py test-clean.tar.gz NEW_FOLDER`, ingest and promote the seven files in an empty library with both voice models configured, then run `python tests/voice_reader.py GOODQ_EXE LIBRARY NEW_FOLDER/plan.json`. The test covers the CLI, both reader modes, source hashes, seeks, advancing audio and the no-match control.
+
+On the music-only control the packaged importer returned zero voices and no speech. The same music under the synthetic bicycle line yielded one voice and the line. The one-minute AMI meeting produced three of four annotated speakers and a 25.13% diarization error rate. Short or overlapping speakers remain a production gap. A deliberately invalid verifier file failed the speaker stage and prevented promotion. Restoring the qualified graph let the same job resume, produce a verified voice and promote successfully.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

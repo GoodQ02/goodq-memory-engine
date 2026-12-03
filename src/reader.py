@@ -75,6 +75,8 @@ def serve(root, port="0", *, review_enabled=False):
                     value=catalog.timeline(root,params["id"][0])
                 elif path=="/identity":
                     value={**catalog.identity(root,params["id"][0]),"can_review":review_enabled}
+                elif path=="/voice-suggestions":
+                    value=catalog.matches(root,params["id"][0],voice_suggestions=True)
                 elif path=="/filming-dates":
                     value={**filming_dates.read(root,params["id"][0]), "can_review":review_enabled}
                 elif path=="/find-month":

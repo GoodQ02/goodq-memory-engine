@@ -72,6 +72,7 @@ fn main() -> Result<()> {
             "  sightings LIB OBJECT | review-sighting LIB OBJECT CANDIDATE confirmed|rejected|candidate"
         );
         println!("  sighting-references LIB | serve-review LIB [PORT]");
+        println!("  voice-suggestions LIB VOICE");
         println!(
             "  find-month|save-month-view LIB MONTH [PERSON_ID] | month-views LIB | open-month-view LIB VIEW_KEY"
         );
@@ -102,6 +103,7 @@ fn main() -> Result<()> {
             | "assign"
             | "appearances"
             | "matches"
+            | "voice-suggestions"
             | "export"
             | "withdraw"
             | "semantic"
@@ -133,6 +135,7 @@ fn main() -> Result<()> {
             ("staging.py", include_str!("staging.py")),
             ("snapshot.py", include_str!("snapshot.py")),
             ("voice.py", include_str!("voice.py")),
+            ("voice-review.json", include_str!("voice-review.json")),
             ("tracks.py", include_str!("tracks.py")),
             ("sightings.py", include_str!("sightings.py")),
             ("filming_dates.py", include_str!("filming_dates.py")),

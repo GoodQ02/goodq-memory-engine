@@ -149,21 +149,24 @@ def visual(path, query=False):
 def captions(path):
     import io
     from PIL import Image
-    import torch
-    from transformers import BlipProcessor, BlipForConditionalGeneration
-    torch.set_num_threads(4)
     root = model("blip_caption","GOODQ_CAPTION_MODEL")
-    processor = BlipProcessor.from_pretrained(root,local_files_only=True)
-    net = BlipForConditionalGeneration.from_pretrained(root,local_files_only=True,use_safetensors=False).eval().to(DEVICE)
+    net = None
     result = []
-    with sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True) as db, torch.inference_mode():
+    with sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True) as db:
         for idx,png in db.execute("SELECT id,png FROM frames ORDER BY id"):
             image = Image.open(io.BytesIO(png)).convert("RGB")
-            # A nearly black image carries no usable caption evidence.
-            if max(hi for _,hi in image.getextrema()) < 12:
+            extrema = image.getextrema()
+            if max(hi for _,hi in extrema) < 12 or all(lo == hi for lo,hi in extrema):
                 continue
-            args = processor(images=image,return_tensors="pt").to(DEVICE)
-            tokens = net.generate(**args,max_new_tokens=32,do_sample=False)
+            if net is None:
+                import torch
+                from transformers import BlipProcessor, BlipForConditionalGeneration
+                torch.set_num_threads(4)
+                processor = BlipProcessor.from_pretrained(root,local_files_only=True)
+                net = BlipForConditionalGeneration.from_pretrained(root,local_files_only=True,use_safetensors=False).eval().to(DEVICE)
+            with torch.inference_mode():
+                args = processor(images=image,return_tensors="pt").to(DEVICE)
+                tokens = net.generate(**args,max_new_tokens=32,do_sample=False)
             result.append({"frame_id":idx,"text":processor.decode(tokens[0],skip_special_tokens=True)})
     return {"observations":result,"revision":LOCK["blip_caption"]["revision"],"device":DEVICE}
 

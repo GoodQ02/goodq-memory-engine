@@ -68,7 +68,7 @@ These cases passed in Chrome on saved public libraries, including a fresh reader
 
 ## Remaining work in priority order
 
-1. **Cross-recording voice and identity review.** Both engines ranked the known November voice first, but dev produced only one comparable cross-recording voice candidate. Add competing public voices and a held-out recording. Individual face correction survived reopening; group-wide correction, undo and retained history still need a separate test.
+1. **Cross-recording voice and identity review.** On seven public audiobook clips, the verifier-enabled rebuild returned all six paired source moments and an empty result for the unpaired reader after reopening. Dev's individual samples also got all six, while its persisted speaker groups merged two readers. Qualify short speakers, changed microphones and identity-group correction and undo. [Voice benchmark](QUALIFICATION.md#cross-recording-voice-on-good-cube)
 2. **Broader speech and visual coverage.** The generated short line under music passed. Qualify quieter natural speech, multilingual speech, overlays over moving footage and arbitrary-region or whole-frame place sightings.
 3. **Richer retrieval.** Extend reviewed month/person searches to arbitrary calendar ranges and general saved collections. Ground summaries and entity or episode navigation in playable sources.
 4. **Migration and release.** Migrate a disposable dev library with reviewed identities, corrections, saved collections and partial dates. Compare review meaning and playable citations. Repeat disconnected installation on the eventual release candidate.

@@ -25,6 +25,7 @@ Open the printed loopback address. Ingest writes checksummed artifacts under a c
 | Use month views from the CLI | `find-month LIB "June 1994" [PERSON_ID]`, `save-month-view LIB "June 1994" [PERSON_ID]`, `month-views LIB`, `open-month-view LIB VIEW_KEY` |
 | Record an event | `event LIB "event title" EVIDENCE_ID ...` links an owner-reviewed event to its source intervals |
 | Review a face or voice | In `serve-review`, open a face or voice observation and choose a person or **Create person…** under **Reviewed identity**. **Save identity** records the decision. Choose another person or **Unknown** to correct it. **Undo last assignment** restores the previous decision. The read-only reader displays its history. The CLI also supports `matches LIB EVIDENCE`, `person LIB NAME`, and `assign LIB EVIDENCE PERSON_ID` or `unknown`. |
+| Find a voice in another recording | Open a voice observation and choose **Find this voice in other recordings**. Listen to the reference and each suggested passage. An empty list means no other published recording met the similarity threshold. The CLI exposes the same result through `voice-suggestions LIB VOICE_ID`. Naming a person requires a separate review decision. |
 | Reopen reviewed identities | `people LIB`, `appearances LIB PERSON_ID` |
 | Compare a detected object across recordings | `sightings LIB OBJECT_ID`, `review-sighting LIB OBJECT_ID CANDIDATE_ID confirmed\|rejected\|candidate`, `sighting-references LIB` |
 | Move source media | `relink LIB JOB NEW_SOURCE_PATH` verifies the content hash |
@@ -57,7 +58,8 @@ Set the following variables in the calling process. Model variables refer to unp
 | `GOODQ_SOUND_MODEL`, `GOODQ_TEXT_MODEL` | LAION CLAP HTSAT unfused and sentence-transformers all-MiniLM-L6-v2 |
 | `GOODQ_OBJECT_MODEL`, `GOODQ_FACE_MODEL`, `GOODQ_FACE_EMBED` | OpenCV Zoo YOLOX, YuNet and SFace ONNX directories |
 | `GOODQ_DIAR_BIN`, `GOODQ_DIAR_MODEL` | NeMo-Speech.cpp 0.3.0 executable and pinned Nemotron-3-Diarization Q8_0 GGUF |
-| `GOODQ_VOICE_MODEL` | Optional WeSpeaker English VoxCeleb ResNet34 LM ONNX from sherpa-onnx. Enables candidate voice matching from a locally isolated turn of at least 1.5 seconds. Requires sherpa-onnx 2.0.3 in the ASR worker. `assign` and `matches` accept voice as well as face observations. |
+| `GOODQ_VOICE_MODEL` | WeSpeaker English VoxCeleb ResNet34 LM ONNX. The ASR worker combines up to three exclusive speech passages of 1.5–8 seconds per anonymous speaker. The longest passage supplies the playback reference. Requires sherpa-onnx 2.0.3. |
+| `GOODQ_VOICE_VERIFIER` | Optional ECAPA waveform ONNX graph used alongside WeSpeaker during ingestion. The reader uses ECAPA when both voices have that evidence. Older observations remain comparable using WeSpeaker. Both comparisons run locally. See [model preparation](MODELS.md). |
 | `GOODQ_PDFTOTEXT` | Installed Poppler pdftotext executable for text-layer PDFs |
 | `GOODQ_PROFILE` | `multimodal` (default), or `core` for speech, OCR, image embeddings and video scene intervals |
 | `GOODQ_ASR_VARIANT`, `GOODQ_SPEECH_GATE` | `medium` uses `vad` by default. To use the tested higher-quality GPU configuration, set `GOODQ_DEVICE=cuda`, point `GOODQ_ASR_MODEL` at the pinned large-v3 weights and set `GOODQ_ASR_VARIANT=large_v3`. This selects `supported`, which uses zero-temperature beam decoding, records whether a line overlaps detected speech or qualifies in a gap between voices and denoises recordings with predominant broadband noise. Explicit `vad` and `continuous` remain available. |

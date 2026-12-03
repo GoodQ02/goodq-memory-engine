@@ -23,6 +23,7 @@ def main():
                 "relink":catalog.relink,"similar":catalog.similar,"sounds":lambda r,q:catalog.similar(r,q,True),
                 "serve":serve,"people":catalog.people,"person":catalog.person,"assign":catalog.assign,
                 "appearances":catalog.appearances,"matches":catalog.matches,"export":catalog.export,
+                "voice-suggestions":lambda r,key:catalog.matches(r,key,voice_suggestions=True),
                 "withdraw":catalog.withdraw,"semantic":catalog.semantic,"ask":catalog.ask,
                 "backup":backup,"related":catalog.related,"forget":catalog.forget,"event":catalog.event}
     commands.update({"sightings": sightings.candidates, "review-sighting": sightings.review,

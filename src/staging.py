@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import uuid
+import wave
 
 
 def digest(path):
@@ -111,6 +112,10 @@ def ingest(exe, root, source):
               "asr":asr,
               "speech_gate":os.environ.get("GOODQ_SPEECH_GATE","supported" if asr=="large_v3" else "vad"),
               "voice_exemplars":bool(os.environ.get("GOODQ_VOICE_MODEL")),"version": 3}
+    if os.environ.get("GOODQ_VOICE_VERIFIER"):
+        if not policy["voice_exemplars"]:
+            raise ValueError("voice verification requires GOODQ_VOICE_MODEL")
+        policy["voice_verifier"] = "ecapa_v1"
     key = hashlib.sha256((sha + json.dumps(policy, sort_keys=True)).encode()).hexdigest()
     folder = job_dir(root, key)
     with job_writer(root, key):
@@ -178,6 +183,20 @@ def ingest(exe, root, source):
                     raise ValueError("unrecognized diarization model")
                 execute(os.environ["GOODQ_DIAR_BIN"], "diarize", wav, "--model", model,
                         "--device", "cpu", "--format", "json", "-o", out)
+                # The diarizer's last analysis window can extend past the source.
+                with wave.open(str(wav), "rb") as pcm:
+                    duration = pcm.getnframes() / pcm.getframerate()
+                stream_duration = audio.get("duration")
+                if stream_duration not in (None, "N/A"):
+                    duration = min(duration, float(stream_duration))
+                diarized = load(out)
+                bounded = []
+                for turn in diarized["segments"]:
+                    start, end = max(0, turn["start"]), min(duration, turn["end"])
+                    if start < end:
+                        bounded.append({**turn, "start": start, "end": end})
+                diarized["segments"] = bounded
+                atomic_json(out, diarized)
                 if policy["voice_exemplars"]:
                     execute(os.environ["GOODQ_ASR_PYTHON"],"-I",Path(__file__).with_name("voice.py"),wav,out)
             else:

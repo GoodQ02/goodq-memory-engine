@@ -32,6 +32,8 @@ Open the printed loopback address. Ingest writes checksummed artifacts under a c
 | Withdraw a recording | `withdraw LIB JOB` hides it from search and playback. Promoting the job again restores visibility. |
 | Remove one recording | `forget LIB JOB SOURCE_SHA256` deletes the catalog entries and owned job artifacts. Its scope is the selected library. Source files and independent backups are separate. An interrupted removal can be retried with the same ID and hash. |
 
+In the local reader, search **Evidence text** for a phrase. If there are zero exact matches, choose **Find similar speech** to look for a remembered line. A suggestion shows the stored transcript, carries the **Approximate spoken match** label and opens the original recording at that passage. Weak matches leave the list empty. This lookup uses the configured local text encoder and published speech evidence, including owner corrections.
+
 For an exact-frame OCR library, pass times in milliseconds from the first displayed picture. `import example.sqlite input.mp4 0 850`, `search example.sqlite ORBIT` and `open example.sqlite FRAME_ID output.png` use the standalone SQLite file. `frames example.sqlite` reports stream, presentation timestamp, time base and hashes. A full video ingest samples scene changes and adds a frame about every five seconds. When a changed picture stays nearly still for at least 160 ms and falls between those samples, ingest also checks a frame near the middle of that interval. Text over moving footage can still fall between samples.
 
 ## Runtime and models

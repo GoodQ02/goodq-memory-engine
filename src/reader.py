@@ -1,5 +1,6 @@
 """Loopback reader with an opt-in, same-origin sighting review operation."""
 from contextlib import closing
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import json
@@ -20,6 +21,12 @@ from staging import job_dir
 def serve(root, port="0", *, review_enabled=False):
     cache = {}
     guard = threading.Lock()
+    speech_worker = threading.Lock()
+
+    @lru_cache(maxsize=32)
+    def query_vector(query):
+        return catalog.encode_texts([{"id":None,"text":query}])[0]["vector"]
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
@@ -48,6 +55,22 @@ def serve(root, port="0", *, review_enabled=False):
                     value=[{"id":r["id"],"name":Path(r["path"]).name,"duration":r["duration"],"type":r["type"]} for r in catalog.recordings(root)]
                 elif path=="/find":
                     value=catalog.find(root,params["q"][0])
+                elif path=="/similar-speech":
+                    # A different website must not be able to launch the local model.
+                    if self.headers.get("Sec-Fetch-Site") not in (None, "none", "same-origin") or (
+                            self.headers.get("Origin") not in (None, "http://"+self.headers["Host"])):
+                        return self.send_error(403)
+                    query = params.get("q", [""])[0].strip()
+                    if not query or len(query) > 512:
+                        return self.send_error(400, "Use a phrase of up to 512 characters")
+                    if not speech_worker.acquire(blocking=False):
+                        return self.send_error(503, "Spoken search is busy")
+                    try:
+                        value = catalog.semantic(root, query, speech_only=True, query_vector=query_vector(query))
+                    except (KeyError, OSError, subprocess.CalledProcessError):
+                        return self.send_error(503, "Local spoken search unavailable")
+                    finally:
+                        speech_worker.release()
                 elif path=="/timeline":
                     value=catalog.timeline(root,params["id"][0])
                 elif path=="/identity":

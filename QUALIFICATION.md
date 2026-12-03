@@ -88,4 +88,4 @@ The date and person browser checks observe the frame presented by the seek and t
 
 ## Open release gates
 
-Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a clean install on a second disconnected Windows host. [Scope and acceptance tests](PARITY.md)
+Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

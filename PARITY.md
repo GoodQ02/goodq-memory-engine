@@ -26,11 +26,11 @@ The initial comparison pins rebuild `d4f643aa` and dev `a1d5a91a`. The browser, 
 | Stage, retry, withdraw, restore, back up and remove | Verified for the rebuild fixture lifecycle | Generated media exercises retry, review preservation, withdrawal, republication, reindex, backup and scoped removal using ID and source hash. Relink and JSON export exist. Interruption at every write boundary, concurrent recovery and equivalent behavior for dev consumers remain open. |
 | Validate materialized evidence and audit changes | Partial | Dev has a scoped ledger for validation, promotion, rejection and supersession, and reconciliation for vector delivery. The rebuild checks staged artifacts and publishes locally. An equivalent reviewable transition history, rejection/supersession workflow and compatibility with existing consumers remain open. |
 | Operate an unattended library or integrate another consumer | Partial | The rebuild records job state and stage failures. Dev supplies ingest requests, queue and supervisor views, resource and model status, run evidence and recurrence reports, plus a read envelope and governed writes. Equivalent operator and external-consumer coverage has not been demonstrated. |
-| Bring an existing library or install offline on a second host | Missing migration; installation open | A rebuild backup restores a rebuild library. There is no supported dev-store importer. Local CPU package rehearsal succeeded. Windows Sandbox blocked unsigned execution with networking disabled. A disconnected clean install on independent hardware is still required. |
+| Bring an existing library or install offline on a second host | Missing migration; offline install verified at `5973d30e` | A rebuild backup restores a rebuild library. There is no supported dev-store importer. On a second Windows host, the clean portable CPU install verified 40,747 files, ingested the public fixture through 11 stages and promoted 31 observations. Initial and reopened searches agreed before networking returned. The runner reported an adapter-restoration failure after qualification. Repeat on the release candidate. |
 
 ## What the head-to-head measured
 
-The retained six-file comparison used rebuild `c7eee1a0` and the same dev revision above, in separate empty libraries on one 16 GiB RTX 4070 Ti SUPER workstation with 64 GiB RAM. Later commits added review and retrieval features. They have separate reader tests and no new six-file timing.
+The retained six-file comparison used rebuild `c7eee1a0` and the same dev revision above, in separate empty libraries on one 16 GiB RTX 4070 Ti SUPER workstation with 64 GiB RAM. The figures in this table belong to that historical run. A later comparison at `5973d30e` used the large-v3 speech configuration.
 
 | Public-fixture measure | Rebuild | Dev |
 | --- | ---: | ---: |
@@ -43,6 +43,8 @@ The retained six-file comparison used rebuild `c7eee1a0` and the same dev revisi
 
 The two rebuild-only hits were the film overlay “MEMORY OVERWRITE” and the bridge scene. The first spoken “robot hand” ranked first in the rebuild and second in dev. Both missed exact spoken “memory overwrite complete.” Dev's semantic text search recovered the surrounding scene. Dev's run included a retry and two clean-meeting vector points remained unsynced after SQLite promotion. Models were preinstalled and caches could be warm. Different transcripts, samples and scene boundaries preclude an equal-output speed claim. Independent single-fixture trials have their own scores and conditions. [Public fixture qualification](QUALIFICATION.md)
 
+At `5973d30e` against dev `a1d5a91a`, the nine-file run found 10/12 versus 8/12 positive text and visual targets. Nine versus two opened inside the target window. Both literal searches passed the absent-phrase control. Ingest through promotion and reconciliation took 12m 09s versus 25m 59s. A subsequent film and title-card rerun at `90a8f79f` closed the eight-frame overlay miss. The full nine-file score at that revision remains unmeasured. [Title-card and film results](QUALIFICATION.md#brief-title-recovery-and-full-film-cost)
+
 ## Comparison coverage
 
 The audit traced all 20 dev profile entries in `configs/ingestion_capability_profiles.yaml`: transcription, OCR, captions, objects, faces, DINO and CLIP image features, tags/entities, audio metadata, speaker merge, transcript music/events and time hints, acoustic emotion, wav2vec2 enrichment, CLAP handoff and audio embeddings, sentiment, text emotion, local VLM and local LLM serving. The table groups them by what a user can retrieve or review. Feature extraction alone cannot establish equivalent search, grounded interpretation or correction.
@@ -51,10 +53,23 @@ Outside those profiles, the comparison follows dev's `cli/watchdog.py`, promotio
 
 The dev roadmap separately tracks private asset custody, workstation agent integrations and deferred higher-order memory. Those entries have their own acceptance gates. They do not establish shipped video-library features. For public packaging, the rebuild supplies checksummed components and lists model sources separately. Distribution eligibility of a complete offline worker and model payload remains a separate release decision. [Model sources and licenses](MODELS.md)
 
-## Recommended order and acceptance tests
+## Approximate speech search in the reader
 
-1. **Test cross-film identity group review.** Single-observation face correction, undo and restart passed. A separate reviewed narrator turn also stayed out of on-screen search. Next exercise a mistaken match across recordings and retain the reviewed group history.
-2. **Qualify speech on held-out recordings.** The frozen meeting, film and generated music controls passed with the large-v3 configuration. Run new public dialogue-under-music, multilingual and short-speaker fixtures before changing the default medium configuration.
-3. **Extend retrieval beyond reviewed month/person intervals.** The two-date compilation now passes. Add arbitrary calendar ranges, then arbitrary-region and whole-frame place sightings with independently reviewed sources.
-4. **Prove portability and data preservation before recommending a switch.** Migrate a disposable public dev library containing reviewed identities, corrections, saved collections and partial dates. Compare counts, review meaning and playable citations in both stores. Rehearse a disconnected install on another Windows host and repeat the frozen workload with comparable outputs and documented cold/warm conditions.
-5. **Qualify remaining breadth on demonstrated needs.** Add watched and document intake, grounded summaries and entity/episode navigation, and operator/consumer workflows with a fixture or real consumer for each. Carry forward only the infrastructure each accepted outcome requires.
+After an empty literal search, the reader can suggest one spoken passage. The pinned local encoder ranks published speech vectors by cosine similarity. A score of at least 0.65 is required. The result displays the stored wording and uses the existing evidence ID for playback. A reader process caches up to 32 query vectors in memory; later searches still read the current library and incorporate owner corrections.
+
+| Public query | Browser outcome |
+| --- | --- |
+| “memory overwrite complete” | Zero exact matches. The first and only suggestion played “Memory override complete!” at 537.70 s in *Tears of Steel*. |
+| “pack a blue compass” (held out) | Zero exact matches. The first and only suggestion opened “Pack the cobalt compass.” at 4.04 s in the separate speech-under-music recording. |
+| “quantum marmalade” and “ceramic teapot warranty” (second query held out) | Zero exact matches and zero spoken suggestions for both queries. |
+| Exact speech “robot hand” and OCR “COPPER LANTERN” | Exact result order matched the native literal path. Playback opened the film line and the eight-frame title in their reference windows. |
+
+These cases passed in Chrome on saved public libraries, including a fresh reader process. The searches preserved the library files byte for byte. The two positive and two negative examples establish fixture behavior; broader paraphrase precision and recall remain open. Reproduce with `python tests/approximate_speech_reader.py EXE NINE_FILE_LIBRARY OVERLAY_LIBRARY`.
+
+## Remaining work in priority order
+
+1. **Cross-recording voice and identity review.** Both engines ranked the known November voice first, but dev produced only one comparable cross-recording voice candidate. Add competing public voices and a held-out recording. Individual face correction survived reopening; group-wide correction, undo and retained history still need a separate test.
+2. **Broader speech and visual coverage.** The generated short line under music passed. Qualify quieter natural speech, multilingual speech, overlays over moving footage and arbitrary-region or whole-frame place sightings.
+3. **Richer retrieval.** Extend reviewed month/person searches to arbitrary calendar ranges and general saved collections. Ground summaries and entity or episode navigation in playable sources.
+4. **Migration and release.** Migrate a disposable dev library with reviewed identities, corrections, saved collections and partial dates. Compare review meaning and playable citations. Repeat disconnected installation on the eventual release candidate.
+5. **Daily operation and integration.** Qualify watched intake, additional document types, unattended recovery and external consumers through their supported workflows.

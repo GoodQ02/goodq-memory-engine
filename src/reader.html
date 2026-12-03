@@ -27,6 +27,7 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 <label for="search-kind">Search library by</label><select id="search-kind"><option value="text">Evidence text</option><option value="month">Reviewed filming month</option></select>
 <label id="person-label" hidden>Person appearing on screen<select id="month-person"><option value="">Anyone</option></select></label>
 <label for="query">Search promoted evidence</label><form><input id="query" type="search" placeholder="Spoken words or visible text"><button>Search</button></form>
+<button id="similar-speech" hidden>Find similar speech</button>
 <button id="save-view" hidden>Save view</button>
 <nav id="view-links" aria-label="Saved month views" hidden><strong>Saved month views</strong><div></div></nav>
 <details id="date-panel"><summary>Filming dates</summary>
@@ -50,6 +51,7 @@ let serial=0, request=0, pendingMedia=null;
 let reference=null,selected=null,comparison=0,canReview=false,visibleBox=null;
 const names=new Map();
 const searchKind=byId('search-kind'),query=byId('query'),saveView=byId('save-view');
+const similarSpeech=byId('similar-speech');
 const monthPerson=byId('month-person');
 let monthResult=null,monthViews=[],canSaveViews=false;
 function time(t){return new Date(Math.max(0,t)*1000).toISOString().slice(11,23)}
@@ -100,9 +102,9 @@ async function show(row,button,withinComparison=false,interval=null){
  if(n!==serial)return;
  player.currentTime=Math.max(0,row.start);
 }
-function render(rows){hits.replaceChildren();byId('status').textContent=rows.length+' observations';
+function render(rows,status=rows.length+' observations',approximate=false){hits.replaceChildren();byId('status').textContent=status;
  for(const r of rows){const li=document.createElement('li'),b=document.createElement('button'),m=document.createElement('span');
- m.className='meta';m.textContent=time(r.start)+' · '+r.kind+(r.reviewed?' · reviewed':'');
+ m.className='meta';m.textContent=time(r.start)+' · '+(approximate?'Approximate spoken match':r.kind)+(r.reviewed?' · reviewed':'');
  b.append(m,document.createTextNode(r.text||'Open source evidence'));b.onclick=()=>show(r,b).catch(err);li.append(b);hits.append(li)}}
 let identityRequest=0;
 async function refreshIdentity(row){
@@ -237,7 +239,7 @@ function renderMonth(data){
  saveView.hidden=!canSaveViews||monthViews.some(v=>v.key===data.key);
 }
 async function browse(viewKey=null){
- const n=++request,q=query.value.trim();monthResult=null;saveView.hidden=true;
+ const n=++request,q=query.value.trim();monthResult=null;saveView.hidden=true;similarSpeech.hidden=true;
  if(searchKind.value==='month'){
    hits.replaceChildren();
    if(!q&&!viewKey){byId('status').textContent='Enter a month and year.';return}
@@ -251,7 +253,26 @@ async function browse(viewKey=null){
    renderMonth(data);return;
  }
  const rows=await get(q?'/find?q='+encodeURIComponent(q):'/timeline?id='+encodeURIComponent(record.value));
- if(request===n)render(rows)}
+ if(request!==n)return;
+ if(!q){render(rows);return}
+ render(rows,rows.length+' exact match'+(rows.length===1?'':'es'));
+ similarSpeech.hidden=rows.length!==0||q.length>512;
+ similarSpeech.disabled=false;
+}
+similarSpeech.onclick=async()=>{
+ const n=++request,q=query.value.trim();
+ similarSpeech.disabled=true;
+ byId('status').textContent='0 exact matches · Searching spoken evidence…';
+ try{
+   const r=await fetch('/similar-speech?q='+encodeURIComponent(q));
+   if(!r.ok)throw Error('Similar speech search unavailable. Try again.');
+   const rows=await r.json();
+   if(n!==request)return;
+   render(rows,rows.length?'0 exact matches · 1 approximate spoken match':'0 exact matches · No similar speech found',true);
+   similarSpeech.hidden=true;
+ }catch(e){if(n===request)byId('status').textContent='0 exact matches · '+e.message}
+ finally{if(n===request)similarSpeech.disabled=false}
+};
 saveView.onclick=async()=>{
  const view=monthResult;if(!view)return;saveView.disabled=true;
  try{
@@ -264,7 +285,11 @@ saveView.onclick=async()=>{
 function leaveView(){if(location.search)history.replaceState(null,'',location.pathname)}
 monthPerson.onchange=()=>{leaveView();browse().catch(err)};
 searchKind.onchange=()=>{leaveView();setKind(searchKind.value);query.value='';browse().catch(err)};
-query.oninput=()=>{++request;saveView.hidden=true;monthResult=null};
+query.oninput=()=>{
+ ++request;
+ if(similarSpeech.disabled&&!similarSpeech.hidden)byId('status').textContent='';
+ similarSpeech.hidden=true;saveView.hidden=true;monthResult=null;
+};
 document.addEventListener('filming-review-changed',()=>{
  if(monthResult)browse(new URLSearchParams(location.search).get('month-view')).catch(err);
 });

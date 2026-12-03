@@ -430,32 +430,56 @@ def forget(root, key, expected_sha):
     return {"removed":key}
 
 
-def semantic(root,query):
+def encode_texts(rows):
+    with tempfile.TemporaryDirectory() as tmp:
+        inp, out = Path(tmp)/"input.json", Path(tmp)/"out.json"
+        inp.write_text(json.dumps(rows), encoding="utf-8")
+        inference("text", inp, out)
+        return load(out)["items"]
+
+
+def semantic(root, query, *, speech_only=False, query_vector=None):
     if not query.strip():
         raise ValueError("empty query")
-    index=[]
-    changes=[{"id":None,"text":query}]
+    index = []
+    changes = []
     with closing(connect(root)) as db:
-        for r in db.execute("SELECT id FROM published"):
-            asset=job_dir(root,r[0])/"text.json"
+        db.execute("BEGIN")
+        for recording, in db.execute("SELECT id FROM published"):
+            asset = job_dir(root, recording)/"text.json"
             if not asset.exists():
                 continue
-            edits=dict(db.execute("""SELECT c.id,c.text FROM corrections c JOIN evidence e ON e.id=c.id
-                                    WHERE e.recording=?""",(r[0],)))
-            for item in load(asset)["items"]:
-                if item["id"] not in edits:
-                    index.append(item)
-            changes.extend({"id":key,"text":text} for key,text in edits.items() if text.strip())
-        with tempfile.TemporaryDirectory() as tmp:
-            inp,out=Path(tmp)/"input.json",Path(tmp)/"out.json"
-            inp.write_text(json.dumps(changes),encoding="utf-8")
-            inference("text",inp,out)
-            query_item,*updated=load(out)["items"]
-        q=query_item["vector"]
-        ranked=sorted(((sum(a*b for a,b in zip(q,item["vector"],strict=True)),item["id"])
-                       for item in index+updated),reverse=True)
-        return [{"score":score,**unpack(db.execute(SELECT+" WHERE e.id=?",(key,)).fetchone())}
-                for score,key in ranked[:20]]
+            eligible = None
+            if speech_only:
+                eligible = {r[0] for r in db.execute(
+                    "SELECT id FROM evidence WHERE recording=? AND kind='speech'", (recording,))}
+                if not eligible:
+                    continue
+            edits = dict(db.execute("""SELECT c.id,c.text FROM corrections c JOIN evidence e ON e.id=c.id
+                                      WHERE e.recording=?""", (recording,)))
+            index.extend(item for item in load(asset)["items"]
+                         if item["id"] not in edits and (eligible is None or item["id"] in eligible))
+            changes.extend({"id":key, "text":text} for key,text in edits.items()
+                           if text.strip() and (eligible is None or key in eligible))
+        if not index and not changes:
+            return []
+        if query_vector is None:
+            query_item, *updated = encode_texts([{"id":None,"text":query}, *changes])
+            query_vector = query_item["vector"]
+        else:
+            updated = encode_texts(changes) if changes else []
+        ranked = ((sum(a*b for a,b in zip(query_vector,item["vector"],strict=True)),item["id"])
+                  for item in index+updated)
+        if speech_only:
+            # Only the strongest speech observation is a reader suggestion. Its score
+            # is cosine similarity between normalized embeddings, not a probability.
+            score,key = max(ranked)
+            ranked = [(score,key)] if score >= 0.65 else []
+        else:
+            ranked = sorted(ranked, reverse=True)[:20]
+        return [{"score":score, **unpack(db.execute(SELECT+" WHERE e.id=?", (key,)).fetchone())}
+                for score,key in ranked]
+
 
 
 def ask(root,query):

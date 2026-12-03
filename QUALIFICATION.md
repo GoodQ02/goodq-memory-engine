@@ -123,6 +123,23 @@ To reproduce the context check, extract samples 31,240,000 through 35,080,000 (e
 
 The seven public reader clips again returned six correct partners and zero suggestions for the unpaired reader in both reader modes. Speaker processing summed to 11.38 seconds, down from 29.99 in the previous qualification. Total ingest summed to 264.32 seconds, up from 236.32 in that earlier run. On fresh music controls, the instrumental produced zero turns, voices and transcript segments. Speech under the same music produced one voice and the bicycle sentence. Together those two ingests took 43.73 seconds. A context offset one second early failed the speaker stage and blocked promotion.
 
+### Clip-only overlap at 28.370–28.740 s
+
+Neither the default nor an experimental two-speaker separator recovered both annotated speakers in this interval from the mono clip. With the separator, the two estimated signals were diarized together and projected onto the original source clock. After reopening, both readers played the original clip through the interval, showing one anonymous turn mapped to FEO070.
+
+| Whole 60-second excerpt | Default | SepFormer trial |
+| --- | ---: | ---: |
+| Jointly correct time out of 0.370 s | 0 s | 0 s |
+| DER, no collar, overlap included | 23.56% | 40.26% |
+| Miss / false alarm / confusion (speaker-seconds) | 4.810 / 4.539 / 1.616 | 10.133 / 2.397 / 6.212 |
+| Any two detected voices during 2.400 s of annotated overlap | 1.189 s | 0 s |
+| False overlap elsewhere in the clip | 1.159 s | 0 s |
+| Speaker stage / full ingest, one serial run in seconds | 2.39 / 44.53 | 7.13 / 51.08 |
+
+The manual word annotations place FEO070’s “Yeah” across FEO072’s “Are we done?”. FEO072’s individual headset was 24.65 dB louder in this interval. The headsets were used only for diagnosis. Score the published reference with `python tests/ami_comparison.py AMI.rttm speakers.json --overlap 28.370 28.740`. The overlap check uses speaker identities mapped across the whole clip. Full speaker-set agreement and false overlap expose errors that a speaker count alone can hide. [AMI manual annotations](https://groups.inf.ed.ac.uk/ami/download/)
+
+On a separate public control we mixed two LibriSpeech readers for 370 ms and used their solo passages to identify the tracks. The default recovered both voices for all 370 ms at equal levels. When the second voice was 25 dB quieter it recovered zero jointly correct time. The separation trial missed the pair at both levels. Both arms returned six correct cross-recording partners with zero extra hits in each reopened reader mode. The unpaired reader returned zero suggestions. Instrumental music yielded zero turns, voices and transcript segments, while the speech-under-music control retained one voice and the bicycle sentence.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

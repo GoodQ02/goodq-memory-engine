@@ -140,6 +140,26 @@ The manual word annotations place FEO070’s “Yeah” across FEO072’s “Are
 
 On a separate public control we mixed two LibriSpeech readers for 370 ms and used their solo passages to identify the tracks. The default recovered both voices for all 370 ms at equal levels. When the second voice was 25 dB quieter it recovered zero jointly correct time. The separation trial missed the pair at both levels. Both arms returned six correct cross-recording partners with zero extra hits in each reopened reader mode. The unpaired reader returned zero suggestions. Instrumental music yielded zero turns, voices and transcript segments, while the speech-under-music control retained one voice and the bicycle sentence.
 
+### Quieter-reader overlap by level
+
+On GOOD-CUBE at `0db8a580`, six held-out LibriSpeech dev-clean reader pairs supplied twelve 370 ms overlaps with the quieter role reversed. Each recording supplied its own four-second solo passages for mapping the anonymous tracks. The same passages were mixed at every integer RMS gap from 0 to 25 dB. Both mapped readers had to be active at the same instant for that time to count. [LibriSpeech, CC BY 4.0](https://www.openslr.org/12/)
+
+| Gap | Correct overlap time | Full / partial / missed out of 12 |
+| ---: | ---: | ---: |
+| 0 dB | 100.0% | 12 / 0 / 0 |
+| 5 dB | 100.0% | 12 / 0 / 0 |
+| 10 dB | 91.7% | 11 / 0 / 1 |
+| 15 dB | 57.6% | 5 / 2 / 5 |
+| 16 dB | 49.1% | 5 / 1 / 6 |
+| 20 dB | 24.5% | 2 / 1 / 9 |
+| 25 dB | 15.3% | 1 / 1 / 10 |
+
+All twelve passages retained both speakers through 9 dB. At 10 dB reader 7850 dropped out under reader 5694. At 25 dB reader 2412 retained 370 ms under reader 3752, and reader 8842 retained 309 ms under reader 6313. The ten other directions missed. These thresholds describe six pairs of short read-speech excerpts.
+
+The speaker-stage sweep covered 156 mixes. Full ingestion and promotion covered all 42 recordings at the seven tabled levels in a new library. Both reopened browser modes played all 84 source intervals, including all 53 with joint hits. No extra or wrong voice appeared on the 84 matched solo probes. Across the full recordings, 80.780 of 243.600 seconds of inserted silence carried a voice, including 16.069 seconds marked as overlapping speech.
+
+Median full ingest was 19.70 s per 15.28 s recording, including 1.20 s for speakers. The library retained 8,032,013 bytes, excluding fixtures and installed workers and models.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

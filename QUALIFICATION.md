@@ -160,6 +160,31 @@ The speaker-stage sweep covered 156 mixes. Full ingestion and promotion covered 
 
 Median full ingest was 19.70 s per 15.28 s recording, including 1.20 s for speakers. The library retained 8,032,013 bytes, excluding fixtures and installed workers and models.
 
+### Recovering the first 10 dB miss
+
+The short-input diarizer now uses an onset threshold of 0.55, a 240 ms minimum turn and 120 ms padding on each end. Padded turns exclude runs of at least 80 ms of digital zeros measured in 10 ms PCM frames. Long-input streaming keeps its previous settings. No additional model inference is required.
+
+Reader 7850 under reader 5694 recovered all 370 ms at 14.010–14.380 s, up from zero. Both reopened readers played the original through the interval with both speaker IDs. Across all 312 direction-by-gap comparisons, 27 recovered additional time and 285 were unchanged. The first partial loss moved to 11 dB and the first complete miss to 12 dB. Aggregate coverage first fell below half at 19 dB, previously 16 dB. This comparison uses the same passages as the baseline, including the pair used to select the settings.
+
+| RMS gap | Baseline correct overlap | Updated correct overlap |
+| ---: | ---: | ---: |
+| 0 dB | 100.0% | 100.0% |
+| 10 dB | 91.7% | 100.0% |
+| 15 dB | 57.6% | 71.8% |
+| 16 dB | 49.1% | 58.3% |
+| 18 dB | 33.3% | 55.6% |
+| 19 dB | 33.3% | 33.3% |
+| 20 dB | 24.5% | 33.3% |
+| 25 dB | 15.3% | 16.2% |
+
+The full 1 dB sweep used 156 recordings at the speaker stage. At seven levels, 42 fresh application ingests reproduced the expected turns. Both browser modes played all 84 target intervals, with 58 jointly recovered hits per mode, previously 53. Speech in the 243.600 s of digital silence fell from 80.780 s to zero, including 16.069 s of former false overlap. Both versions had zero false second voices on the 84 matched solo probes. On a separate 10 dB mix with a −60 dBFS noise floor, both recovered the full target. Speech in the 5.800 s of noise-only intervals fell from 1.780 s to 1.450 s.
+
+Median full ingest was 25.80 s versus 19.70 s in the historical baseline. The speaker stage took 1.23 s versus 1.20 s. In a separate same-session four-file comparison with arm order alternated, median full ingest was 25.88 s versus 25.98 s. The two full libraries retained 7.70 and 7.66 MiB respectively, excluding input media and installed assets.
+
+The 60 s AMI control's overlap-inclusive DER moved from 23.56% to 22.90%. Any two predicted speakers within its 2.400 s of annotated overlap covered 1.090 s, previously 1.189 s. Both versions missed the documented 370 ms AMI overlap. Both reopened modes retained all six cross-recording partners with zero extras. Instrumental music produced no speech or speaker evidence and speech under music retained one speaker.
+
+Reproduce the first miss regression with `python tests/quiet_reader_overlap.py EXE dev-clean.tar.gz NEW_DIRECTORY` and the configured offline workers. The test reconstructs the frozen public mix, ingests it, promotes it, and checks both mapped speakers and the solo and silence controls through fresh timeline reads. [LibriSpeech dev-clean, CC BY 4.0](https://www.openslr.org/12/)
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

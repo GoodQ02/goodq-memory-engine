@@ -46,6 +46,32 @@ def inference(kind, source, output):
             kind, source, output)
 
 
+def trim_digital_silence(turns, wav):
+    """Exclude sustained zero PCM from padded short-clip turns. Keep low-level audio."""
+    with wave.open(str(wav), "rb") as pcm:
+        rate = pcm.getframerate()
+        block = rate // 100
+        keep = []
+        keep_start = 0
+        zero_samples = 0
+        while True:
+            frame_start = pcm.tell()
+            frame = pcm.readframes(block)
+            if frame and not frame.strip(b"\0"):
+                zero_samples += pcm.tell() - frame_start
+                continue
+            if zero_samples >= 8 * block:
+                keep.append((keep_start / rate, (frame_start - zero_samples) / rate))
+                keep_start = frame_start
+            zero_samples = 0
+            if not frame:
+                keep.append((keep_start / rate, frame_start / rate))
+                break
+    return [{**turn, "start": max(turn["start"], a), "end": min(turn["end"], b)}
+            for turn in turns for a, b in keep
+            if max(turn["start"], a) < min(turn["end"], b)]
+
+
 def job_dir(root, key):
     if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
         raise ValueError("invalid job id")
@@ -224,7 +250,9 @@ def ingest(exe, root, source, *args):
                     input_duration = verify_context_audio(wav, diar_input, start_ms)
                     offset = start_ms / 1000
                 # Full attention is qualified for up to one minute of input on CPU.
-                mode = ["--offline"] if input_duration <= 60 else []
+                short_input = input_duration <= 60
+                mode = ["--offline", "--onset", "0.55", "--min-duration-on", "0.24",
+                        "--pad-onset", "0.12", "--pad-offset", "0.12"] if short_input else []
                 execute(os.environ["GOODQ_DIAR_BIN"], "diarize", diar_input, "--model", model,
                         "--device", "cpu", "--format", "json", "-o", out, *mode)
                 # The diarizer's last analysis window can extend past the source.
@@ -238,7 +266,7 @@ def ingest(exe, root, source, *args):
                     end = min(duration, turn["end"] - offset)
                     if start < end:
                         bounded.append({**turn, "start": start, "end": end})
-                diarized["segments"] = bounded
+                diarized["segments"] = trim_digital_silence(bounded, wav) if short_input else bounded
                 atomic_json(out, diarized)
                 if policy["voice_exemplars"]:
                     execute(os.environ["GOODQ_ASR_PYTHON"],"-I",Path(__file__).with_name("voice.py"),wav,out)

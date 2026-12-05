@@ -251,8 +251,9 @@ def ingest(exe, root, source, *args):
                     offset = start_ms / 1000
                 # Full attention is qualified for up to one minute of input on CPU.
                 short_input = input_duration <= 60
-                mode = ["--offline", "--onset", "0.55", "--min-duration-on", "0.24",
-                        "--pad-onset", "0.12", "--pad-offset", "0.12"] if short_input else []
+                mode = ["--offline", "--onset", "0.45", "--min-duration-on", "0.24",
+                        "--min-duration-off", "1.0", "--pad-onset", "0.06",
+                        "--pad-offset", "0.12"] if short_input else []
                 execute(os.environ["GOODQ_DIAR_BIN"], "diarize", diar_input, "--model", model,
                         "--device", "cpu", "--format", "json", "-o", out, *mode)
                 # The diarizer's last analysis window can extend past the source.

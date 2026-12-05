@@ -162,7 +162,7 @@ Median full ingest was 19.70 s per 15.28 s recording, including 1.20 s for speak
 
 ### Recovering the first 10 dB miss
 
-The short-input diarizer now uses an onset threshold of 0.55, a 240 ms minimum turn and 120 ms padding on each end. Padded turns exclude runs of at least 80 ms of digital zeros measured in 10 ms PCM frames. Long-input streaming keeps its previous settings. No additional model inference is required.
+At `eeeecb5d`, the short-input diarizer used an onset threshold of 0.55, a 240 ms minimum turn and 120 ms padding on each end. Padded turns exclude runs of at least 80 ms of digital zeros measured in 10 ms PCM frames. Long-input streaming keeps its previous settings. No additional model inference is required.
 
 Reader 7850 under reader 5694 recovered all 370 ms at 14.010–14.380 s, up from zero. Both reopened readers played the original through the interval with both speaker IDs. Across all 312 direction-by-gap comparisons, 27 recovered additional time and 285 were unchanged. The first partial loss moved to 11 dB and the first complete miss to 12 dB. Aggregate coverage first fell below half at 19 dB, previously 16 dB. This comparison uses the same passages as the baseline, including the pair used to select the settings.
 
@@ -184,6 +184,32 @@ Median full ingest was 25.80 s versus 19.70 s in the historical baseline. The sp
 The 60 s AMI control's overlap-inclusive DER moved from 23.56% to 22.90%. Any two predicted speakers within its 2.400 s of annotated overlap covered 1.090 s, previously 1.189 s. Both versions missed the documented 370 ms AMI overlap. Both reopened modes retained all six cross-recording partners with zero extras. Instrumental music produced no speech or speaker evidence and speech under music retained one speaker.
 
 Reproduce the first miss regression with `python tests/quiet_reader_overlap.py EXE dev-clean.tar.gz NEW_DIRECTORY` and the configured offline workers. The test reconstructs the frozen public mix, ingests it, promotes it, and checks both mapped speakers and the solo and silence controls through fresh timeline reads. [LibriSpeech dev-clean, CC BY 4.0](https://www.openslr.org/12/)
+
+### AMI overlap boundaries after quiet-reader recovery
+
+The 99 ms loss reported at `eeeecb5d` occurred at 2.641–2.740 s of the standalone 60 s AMI excerpt. The older second track mapped to MEE073, whose annotated turn began at 2.860 s. The updated output covers all 99 ms with the annotated pair, FEO070 and MEE071. A separate identity-aware loss of the same duration occurred at 2.891–2.990 s. Both annotated speakers, MEE071 and MEE073, returned there, along with an extra FEO070 tail. The reference mapping uses the full excerpt. No headsets, reference labels or extra context enter inference.
+
+The short-input offline profile permits up to one second of inactivity within a speaker turn and uses 0.45 onset, 60 ms start padding and 120 ms end padding. This reduces missed speaker time at the cost of extending some turns into pauses.
+
+| Standalone AMI metric | `eeeecb5d` | Updated |
+| --- | ---: | ---: |
+| DER, zero collar with overlap | 22.90% | 17.31% |
+| Miss / false alarm / confusion in speaker-seconds | 5.310 / 4.000 / 1.350 | 2.050 / 5.320 / 0.690 |
+| All reference speakers present during 2.400 s of overlap | 0.840 s | 1.600 s |
+| False overlap elsewhere | 1.040 s | 1.030 s |
+| Any voice during annotated silence | 2.950 s | 4.110 s |
+
+Both reopened browser modes played the AMI boundaries and all 370 ms of reader 7850 under 5694 at 10 dB. The complete six-pair reader sweep from 0–25 dB recovered 83.550 s versus 81.030 s of 115.440 s of known overlap. Of 312 directed measurements 15 improved and 0 lost time. Both arms had zero extra or wrong speakers on the 312 matched solo probes and zero speech in 904.8 s of inserted digital silence. The 42 full ingests matched the native grid. Each reopened browser mode played all 84 corresponding intervals. The AMI fourth speaker at 28.370–28.740 s remains missed on the clip alone.
+
+On the three immediately preceding non-overlapping AMI minutes, pooled DER fell from 21.09% to 11.70%, while false overlap rose from 3.840 to 4.870 s. On 12 abrupt A–B–A reader switches, an extra voice covered 4.150 then 4.440 s of 4.440 s of solo responses. These controls measure premature starts and late stops in continuous audio.
+
+On the 10 dB reader mix with a −60 dBFS noise floor, both builds recovered the full target. Any speech in 5.800 s of noise-only gaps increased from 1.450 s to 3.160 s, while false overlap fell from 0.470 to 0.410 s.
+
+Median full ingest was 25.80 s previously and 17.90 s now. The speaker stage took 1.234 and 1.109 s respectively. A separate same-session comparison alternated arm order on four files, including the target meeting. Median ingest was 19.245 and 19.165 s. The two 42-record libraries retained 7.70 and 7.72 MiB, excluding sources and installed assets.
+
+Each reopened browser mode played 60 jointly recovered reader hits, previously 58. The cross-recording controls retained all six expected partners with zero false suggestions in both modes. Instrumental music yielded zero transcripts, speaker turns and voices. Speech under music retained the bicycle sentence and one voice.
+
+After promoting both public fixtures into one library, run `python tests/ami_boundary_recovery.py EXE LIBRARY AMI_RTTM` to verify the two AMI windows and the 10 dB reader hit from reopened timelines. [AMI corpus](https://groups.inf.ed.ac.uk/ami/download/) · [LibriSpeech](https://www.openslr.org/12/)
 
 ## Open release gates
 

@@ -49,22 +49,9 @@ def inference(kind, source, output):
             kind, source, output)
 
 
-def stationary_noise_frames(frames):
+def stationary_noise_frames(samples, powers, floor, coefficient):
     """Find frames consistent with a steady noise floor below the foreground."""
-    samples = [struct.unpack(f"<{len(frame) // 2}h", frame) for frame in frames]
-    powers = [sum(map(mul, x, x)) / len(x) for x in samples]
-    ordered = sorted(powers)
-    last = len(ordered) - 1
-    floor = ordered[last // 10]
-    if floor == 0 or ordered[last * 9 // 10] < 100 * floor:
-        return [False] * len(frames)
-
-    # A first-order predictor fitted to the quietest fifth also handles colored noise.
-    quiet = [x for x, power in zip(samples, powers) if power <= ordered[last // 5]]
-    energy = sum(sum(map(mul, x[:-1], x[:-1])) for x in quiet)
-    if not energy:
-        return [False] * len(frames)
-    coefficient = sum(sum(map(mul, x, x[1:])) for x in quiet) / energy
+    last = len(samples) - 1
     residual_powers = []
     noise_like = []
     for x, power in zip(samples, powers):
@@ -81,8 +68,72 @@ def stationary_noise_frames(frames):
     ordered = sorted(residual_powers)
     floor = ordered[last // 10]
     if not 0 < floor < float("inf") or ordered[last // 5] > 1.25 * floor:
-        return [False] * len(frames)
+        return [False] * len(samples)
     return [match and power <= 1.6 * floor for match, power in zip(noise_like, residual_powers)]
+
+
+def room_tone_frames(samples, block):
+    """Require sustained low variation in three bands before trimming colored backgrounds."""
+    mask = [len(frame) == block for frame in samples]
+    for width, limit in ((1, 1.65), (4, 1.65), (16, 2.64)):
+        powers = []
+        for frame in samples:
+            if len(frame) != block:
+                powers.append(float("inf"))
+                continue
+            # Differencing local sums measures changes at each timescale. The
+            # recording-relative comparison cancels the constant band gain.
+            band = frame if width == 1 else [
+                sum(frame[i:i + width]) for i in range(0, block - width + 1, width)]
+            changes = [b - a for a, b in zip(band, band[1:])]
+            powers.append(sum(map(mul, changes, changes)))
+        windows = [sum(powers[i:i + 5]) for i in range(len(powers) - 4)]
+        floor = sorted(windows)[(len(windows) - 1) * 15 // 100]
+        if not 0 < floor < float("inf"):
+            return [False] * len(samples)
+        quiet = [False, False, *(value <= limit * floor for value in windows), False, False]
+        mask = [a and b for a, b in zip(mask, quiet)]
+    return mask
+
+
+def noise_pause_rules(frames, block):
+    samples = [struct.unpack(f"<{len(frame) // 2}h", frame) for frame in frames]
+    powers = [sum(map(mul, x, x)) / len(x) for x in samples]
+    ordered = sorted(powers)
+    last = len(ordered) - 1
+    floor = ordered[last // 10]
+    if floor == 0 or ordered[last * 9 // 10] < 100 * floor:
+        return
+    quiet = [x for x, power in zip(samples, powers) if power <= ordered[last // 5]]
+    energy = sum(sum(map(mul, x[:-1], x[:-1])) for x in quiet)
+    if not energy:
+        return
+    coefficient = sum(sum(map(mul, x, x[1:])) for x in quiet) / energy
+    yield stationary_noise_frames(samples, powers, floor, coefficient), 20, 8, False
+    # Broadband noise is already handled above. The additional rule needs
+    # a full half-second of quiet and leaves 140 ms around either boundary.
+    if coefficient >= .5 and block == 160 and len(samples) >= 50:
+        yield room_tone_frames(samples, block), 50, 14, True
+
+
+def exclude_pauses(turns, pauses, duration, edges_only):
+    keep = []
+    cursor = 0
+    for start, end in pauses:
+        if cursor < start:
+            keep.append((cursor, start))
+        cursor = max(cursor, end)
+    keep.append((cursor, duration))
+    result = []
+    for turn in turns:
+        spans = [(max(turn["start"], a), min(turn["end"], b)) for a, b in keep
+                 if max(turn["start"], a) < min(turn["end"], b)]
+        # A room-tone match can shorten a turn's unsupported edges. Preserve
+        # its continuous interior, which may contain distant or faint speech.
+        if spans and edges_only:
+            spans = [(spans[0][0], spans[-1][1])]
+        result.extend({**turn, "start": a, "end": b} for a, b in spans)
+    return result
 
 
 def trim_speaker_pauses(turns, wav):
@@ -95,26 +146,19 @@ def trim_speaker_pauses(turns, wav):
         length = pcm.getnframes()
         frames = list(iter(lambda: pcm.readframes(block), b""))
     silent = [not frame.strip(b"\0") for frame in frames]
-    rules = [(silent, 8, 0)]
+    rules = [(silent, 8, 0, False)]
     if len(frames) >= 20 and sum(silent) * 10 < len(frames):
-        rules.append((stationary_noise_frames(frames), 20, 8))
-    pauses = []
-    for mask, minimum, margin in rules:
+        rules.extend(noise_pause_rules(frames, block))
+    for mask, minimum, margin, edges_only in rules:
+        pauses = []
         start = 0
         for active, run in groupby(mask):
             end = min(length, start + sum(1 for _ in run) * block)
             if active and end - start >= minimum * block:
                 pauses.append(((start + margin * block) / rate, (end - margin * block) / rate))
             start = end
-    keep = []
-    cursor = 0
-    for start, end in sorted(pauses):
-        keep.append((cursor, start))
-        cursor = end
-    keep.append((cursor, length / rate))
-    return [{**turn, "start": max(turn["start"], a), "end": min(turn["end"], b)}
-            for turn in turns for a, b in keep
-            if max(turn["start"], a) < min(turn["end"], b)]
+        turns = exclude_pauses(turns, pauses, length / rate, edges_only)
+    return turns
 
 
 def job_dir(root, key):

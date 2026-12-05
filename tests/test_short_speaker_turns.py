@@ -39,6 +39,25 @@ class ShortSpeakerTurns(unittest.TestCase):
         turn = {"speaker": 1, "start": 0.02, "end": 0.08}
         self.assertEqual(self.trim(bytes(2 * 1601), turn), [])
 
+    def test_room_tone_trims_exposed_turn_edges_and_preserves_a_continuous_turn(self):
+        rng = random.Random(8371)
+        rumble = 0
+        samples = []
+        for i in range(64000):
+            t = i / 16000
+            rumble = .98 * rumble + rng.uniform(-16, 16)
+            sample = int((1 + .06 * math.sin(math.tau * 5 * t)) * rumble + rng.uniform(-12, 12))
+            if t < 1 or t >= 3:
+                sample += round(3000 * math.sin(math.tau * 193 * t))
+            samples.append(sample)
+        turns = [{"speaker": i, "start": a, "end": b}
+                 for i, a, b in [(1, 0, 2.2), (2, 1.8, 4), (3, 0, 4), (4, 1.3, 1.8)]]
+        kept = self.trim(struct.pack(f"<{len(samples)}h", *samples), *turns)
+        self.assertEqual([t["speaker"] for t in kept], [1, 2, 3])
+        self.assertTrue(1.14 <= kept[0]["end"] <= 1.25)
+        self.assertTrue(2.75 <= kept[1]["start"] <= 2.86)
+        self.assertEqual(kept[2], turns[2])
+
     def test_trims_stationary_noise_but_keeps_a_tonal_signal_at_the_same_level(self):
         rng = random.Random(41)
         floor = [rng.choice((-32, 32)) for _ in range(8000)]

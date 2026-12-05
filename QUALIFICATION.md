@@ -236,6 +236,24 @@ Both reopened modes returned all six expected cross-recording voice partners wit
 
 Reproduce the frozen noisy fixture and check its reopened timeline with `python tests/quiet_reader_overlap.py EXE dev-clean.tar.gz NEW_DIRECTORY --noise-floor`. The regression requires both mapped readers for the entire 370 ms, the expected single reader on both solo probes and at most 1.450 s of false speech across the known pauses. [LibriSpeech dev-clean](https://www.openslr.org/12/) · [AMI corpus](https://groups.inf.ed.ac.uk/ami/download/)
 
+### Speaker turns in real AMI room tone
+
+Six frozen reader mixes include 34.80 s of pauses filled with recorded AMI room tone. The bed is the 9.97 s annotation-free excerpt at 1975.23–1985.20 s in EN2002d. Two LibriSpeech pairs were each tested at −66, −54 and −42 dBFS. Against `4cc70a90`, the updated short-clip path reduced false speech from 25.01 to 20.87 s and overlap-inclusive, zero-collar diarization error from 48.66% to 41.50%. Missed reference speech stayed at 1.16 speaker-seconds. Both versions still returned speaker turns in 41 of 42 pauses, including 5.10 s across the six 9.30–10.20 s gaps.
+
+The new rule measures changes in three bands over 50 ms windows. When all bands stay near the recording's low-energy background for half a second, it can shorten exposed speaker-turn edges with a 140 ms margin. Preserving the interior of continuous turns avoided cutting distant speech on neighboring meeting minutes. The rule runs locally on decoded PCM and uses the existing diarizer output.
+
+| 156 mixes per condition, 0–25 dB | False speech in 904.8 s of pauses | DER | Correct joint speech, both versions |
+| --- | ---: | ---: | ---: |
+| Digital silence | 0 → 0 s | 2.96% → 2.96% | 83.55 s |
+| Seeded white noise | 138.84 → 138.84 s | 13.75% → 13.75% | 89.93 s |
+| Recorded room tone at −60 dBFS | 466.22 → 384.55 s | 37.35% → 31.32% | 87.47 s |
+
+Every directed overlap probe kept its prior duration. Both reopened browser modes played the 99 ms AMI overlap and the full 370 ms reader overlap at 10 dB in the clean and noisy sources. DER stayed at 17.31% for the standalone AMI minute and 11.70% pooled over the three neighboring minutes.
+
+Across 36 faint-solo probes using three real backgrounds, correctly attributed speech at −6, 0 and +6 dB remained 2.14, 4.07 and 4.44 s respectively out of 4.44 s at each level. The two other AMI backgrounds gave smaller reductions in false speech during the surrounding pauses, from 18.60 to 18.60 s and from 14.50 to 13.24 s. Those tests use different excerpts of the same meeting.
+
+Median CPU postprocessing for the 156 room-tone mixes rose from 50.2 to 116.5 ms per file. Six alternating same-session full ingests on GOOD-CUBE had medians of 32.67 and 30.27 s across all stages, including 1.656 and 1.688 s for the speaker stage. Per-file ingest times varied in both directions. The two promoted libraries retained 1,603,024 and 1,603,021 bytes.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

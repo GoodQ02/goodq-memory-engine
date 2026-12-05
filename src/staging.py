@@ -1,11 +1,14 @@
 """Prepare immutable per-source evidence and resume previously verified stages."""
 from contextlib import closing, contextmanager
 import hashlib
+from itertools import groupby
 import json
+from operator import mul
 import os
 from pathlib import Path
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -46,27 +49,69 @@ def inference(kind, source, output):
             kind, source, output)
 
 
-def trim_digital_silence(turns, wav):
-    """Exclude sustained zero PCM from padded short-clip turns. Keep low-level audio."""
+def stationary_noise_frames(frames):
+    """Find frames consistent with a steady noise floor below the foreground."""
+    samples = [struct.unpack(f"<{len(frame) // 2}h", frame) for frame in frames]
+    powers = [sum(map(mul, x, x)) / len(x) for x in samples]
+    ordered = sorted(powers)
+    last = len(ordered) - 1
+    floor = ordered[last // 10]
+    if floor == 0 or ordered[last * 9 // 10] < 100 * floor:
+        return [False] * len(frames)
+
+    # A first-order predictor fitted to the quietest fifth also handles colored noise.
+    quiet = [x for x, power in zip(samples, powers) if power <= ordered[last // 5]]
+    energy = sum(sum(map(mul, x[:-1], x[:-1])) for x in quiet)
+    if not energy:
+        return [False] * len(frames)
+    coefficient = sum(sum(map(mul, x, x[1:])) for x in quiet) / energy
+    residual_powers = []
+    noise_like = []
+    for x, power in zip(samples, powers):
+        if not 0 < power <= 3 * floor or len(x) < 4:
+            residual_powers.append(float("inf"))
+            noise_like.append(False)
+            continue
+        residual = [sample - coefficient * previous for sample, previous in zip(x[1:], x)]
+        energy = sum(map(mul, residual, residual))
+        residual_powers.append(energy / len(residual))
+        # Preserve a structured or tonal signal even when its level matches the floor.
+        noise_like.append(all(abs(sum(map(mul, residual, residual[lag:]))) <= .55 * energy
+                              for lag in (1, 2, 3)))
+    ordered = sorted(residual_powers)
+    floor = ordered[last // 10]
+    if not 0 < floor < float("inf") or ordered[last // 5] > 1.25 * floor:
+        return [False] * len(frames)
+    return [match and power <= 1.6 * floor for match, power in zip(noise_like, residual_powers)]
+
+
+def trim_speaker_pauses(turns, wav):
+    """Trim short-clip turns inside sustained zero PCM or a stationary noise floor."""
+    if not turns:
+        return []
     with wave.open(str(wav), "rb") as pcm:
         rate = pcm.getframerate()
         block = rate // 100
-        keep = []
-        keep_start = 0
-        zero_samples = 0
-        while True:
-            frame_start = pcm.tell()
-            frame = pcm.readframes(block)
-            if frame and not frame.strip(b"\0"):
-                zero_samples += pcm.tell() - frame_start
-                continue
-            if zero_samples >= 8 * block:
-                keep.append((keep_start / rate, (frame_start - zero_samples) / rate))
-                keep_start = frame_start
-            zero_samples = 0
-            if not frame:
-                keep.append((keep_start / rate, frame_start / rate))
-                break
+        length = pcm.getnframes()
+        frames = list(iter(lambda: pcm.readframes(block), b""))
+    silent = [not frame.strip(b"\0") for frame in frames]
+    rules = [(silent, 8, 0)]
+    if len(frames) >= 20 and sum(silent) * 10 < len(frames):
+        rules.append((stationary_noise_frames(frames), 20, 8))
+    pauses = []
+    for mask, minimum, margin in rules:
+        start = 0
+        for active, run in groupby(mask):
+            end = min(length, start + sum(1 for _ in run) * block)
+            if active and end - start >= minimum * block:
+                pauses.append(((start + margin * block) / rate, (end - margin * block) / rate))
+            start = end
+    keep = []
+    cursor = 0
+    for start, end in sorted(pauses):
+        keep.append((cursor, start))
+        cursor = end
+    keep.append((cursor, length / rate))
     return [{**turn, "start": max(turn["start"], a), "end": min(turn["end"], b)}
             for turn in turns for a, b in keep
             if max(turn["start"], a) < min(turn["end"], b)]
@@ -267,7 +312,7 @@ def ingest(exe, root, source, *args):
                     end = min(duration, turn["end"] - offset)
                     if start < end:
                         bounded.append({**turn, "start": start, "end": end})
-                diarized["segments"] = trim_digital_silence(bounded, wav) if short_input else bounded
+                diarized["segments"] = trim_speaker_pauses(bounded, wav) if short_input else bounded
                 atomic_json(out, diarized)
                 if policy["voice_exemplars"]:
                     execute(os.environ["GOODQ_ASR_PYTHON"],"-I",Path(__file__).with_name("voice.py"),wav,out)

@@ -211,6 +211,31 @@ Each reopened browser mode played 60 jointly recovered reader hits, previously 5
 
 After promoting both public fixtures into one library, run `python tests/ami_boundary_recovery.py EXE LIBRARY AMI_RTTM` to verify the two AMI windows and the 10 dB reader hit from reopened timelines. [AMI corpus](https://groups.inf.ed.ac.uk/ami/download/) · [LibriSpeech](https://www.openslr.org/12/)
 
+### Noisy pauses around short speaker turns
+
+On the frozen 10 dB reader mixture with a −60 dBFS noise floor, revision `f7e1f87c` labeled 3.160 s of 5.800 s of pauses as speech. Three 900 ms gaps accounted for 2.700 s. The updated short-clip path identifies a sustained, stationary noise floor relative to the recording, then trims only the interior of the affected turns. It uses 10 ms PCM frames, a 200 ms minimum noise run, and an 80 ms edge margin. It keeps the existing exact-zero rule for digitally silent gaps. The native diarizer settings and number of model passes are unchanged.
+
+| Frozen noisy reader mix | `f7e1f87c` | Updated |
+| --- | ---: | ---: |
+| Any speech in known noise-only pauses | 3.160 s | 0.800 s |
+| False overlap outside known two-reader intervals | 0.410 s | 0.310 s |
+| Both readers at 14.010–14.380 s | 370 ms | 370 ms |
+| DER against the constructed passage intervals | 39.53% | 16.14% |
+
+The clean 10 dB mix retained the full 370 ms. The standalone AMI clip retained exactly FEO070 and MEE071 throughout 2.641–2.740 s. Its overlap-inclusive DER remained 17.31%, with 1.030 s of false overlap elsewhere. On three disjoint neighboring minutes, pooled DER remained 11.70% and false overlap remained 4.870 s. Both reopened browser modes played the AMI and reader hits from the original media. The middle 700 ms of each formerly bridged noisy pause played without a speaker entry.
+
+All 156 clean mixes in the 0–25 dB sweep were rerun. Of 312 directed probes, 0 changed their recovered duration. Jointly recovered time was 83.550 of 115.440 s in both builds, with zero false speech in 904.800 s of inserted digital silence. All 42 full ingests matched the speaker-stage run. Both modes played all 84 intervals after reopening.
+
+Repeating all 156 mixtures with fixed −60 dBFS backgrounds reduced speech in 904.8 s of noise-only intervals from 472.650 to 138.840 s. Jointly recovered overlap was 89.930 and 89.930 s. The two postprocessors shared identical, freshly inferred native turns. Pooled DER was 37.87% and 13.75% against the constructed passage intervals.
+
+Two additional reader pairs were tested with independent background mixtures after freezing the settings. For each background there were 34.8 s of noise-only intervals over three gain levels. False speech changed from 20.31 to 10.53 s on white noise, 21.54 to 13.13 s on pink noise, and 26.19 to 25.01 s on repeated public AMI room tone. Weak speech at or below the background level remains a limitation. The recording-relative noise rule abstains when it cannot establish a stable floor and foreground contrast.
+
+Across 42 full ingests, median end-to-end time was 17.90 s before and 23.48 s after, including 1.109 and 1.172 s for the speaker stage. In a same-session four-file comparison with alternating run order, median ingest was 23.650 and 23.975 s. The libraries retained 8,094,252 and 8,098,384 bytes, excluding the input media, workers and models.
+
+Both reopened modes returned all six expected cross-recording voice partners with zero extra hits. Instrumental music yielded zero speech segments, speaker turns and voices. The speech-under-music control retained the bicycle sentence and one voice.
+
+Reproduce the frozen noisy fixture and check its reopened timeline with `python tests/quiet_reader_overlap.py EXE dev-clean.tar.gz NEW_DIRECTORY --noise-floor`. The regression requires both mapped readers for the entire 370 ms, the expected single reader on both solo probes and at most 1.450 s of false speech across the known pauses. [LibriSpeech dev-clean](https://www.openslr.org/12/) · [AMI corpus](https://groups.inf.ed.ac.uk/ami/download/)
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

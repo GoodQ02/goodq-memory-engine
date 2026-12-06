@@ -82,6 +82,65 @@ def supported_speech(path, engine):
     return supported, info.language, filtered
 
 
+def room_pause_candidates(path):
+    """Verify short dips in colored room noise using the worker's local speech detector."""
+    import wave
+    import numpy as np
+    from faster_whisper.vad import get_vad_model
+
+    with wave.open(str(path), "rb") as pcm:
+        if (pcm.getnchannels(), pcm.getsampwidth(), pcm.getframerate()) != (1, 2, 16000):
+            return []
+        if not 8000 <= pcm.getnframes() <= 960000:
+            return []
+        audio = np.frombuffer(pcm.readframes(pcm.getnframes()), "<i2").astype(np.float32) / 32768
+    frames = audio[:len(audio) // 160 * 160].astype(np.float64).reshape(-1, 160)
+    power = (frames ** 2).mean(axis=1)
+    floor, quiet_limit, foreground = np.quantile(power, [.1, .2, .9])
+    if floor <= 0 or foreground < 100 * floor or np.count_nonzero(power == 0) * 10 >= len(frames):
+        return []
+    quiet = frames[power <= quiet_limit]
+    energy = (quiet[:, :-1] ** 2).sum()
+    if not energy or (quiet[:, 1:] * quiet[:, :-1]).sum() < .5 * energy:
+        return []
+
+    mid = frames.reshape(len(frames), 40, 4).mean(axis=2)
+    bands = np.stack((power, (np.diff(frames) ** 2).mean(axis=1), (np.diff(mid) ** 2).mean(axis=1)))
+    floors = np.quantile(bands, .15, axis=1, keepdims=True)
+    loud = (bands > 8 * np.maximum(floors, 1e-16)).sum(axis=0) >= 2
+    low = np.convolve(loud, np.ones(5, dtype=int), "same") < 4
+    edges = np.flatnonzero(np.diff(np.r_[False, low, False])).tolist()
+    gaps = [(a, b) for a, b in zip(edges[::2], edges[1::2]) if b - a >= 10]
+    # Also test gaps interrupted by a short transient. A faint voice inside
+    # the combined interval can veto it independently of either quiet side.
+    proposals = gaps + [(a, d) for (a, b), (c, d) in zip(gaps, gaps[1:]) if c - b <= 32]
+
+    def peak(samples):
+        scaled = samples * (.035 / max(np.sqrt(np.mean(samples ** 2)), 1e-9))
+        padded = np.pad(np.clip(scaled, -1, 1), (0, -len(samples) % 512))
+        return float(get_vad_model()(padded).max())
+
+    accepted = []
+    for a, b in sorted(set(proposals)):
+        if not (30 <= b - a <= 150 and 4 <= a and b <= len(frames) - 4):
+            continue
+        passage = audio[a * 160:b * 160]
+        inner = passage[640:-640]
+        if peak(inner) >= .2:
+            continue
+        # Check the boundaries and shorter windows independently. Reversing
+        # the context gives the detector a second opportunity to veto a cut.
+        last = max(0, len(inner) - 6144)
+        windows = [passage]
+        for i in sorted({*range(0, last, 2048), last}):
+            windows.append(inner[i:i + 6144])
+        if peak(inner[::-1]) >= .5:
+            continue
+        if all(peak(part) < .5 and peak(part[::-1]) < .5 for part in windows):
+            accepted.append([a / 100, b / 100])
+    return accepted
+
+
 def speech(path):
     import faster_whisper
     import ctranslate2
@@ -106,7 +165,9 @@ def speech(path):
               "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob, "support":support,
               "words": [{"start": w.start, "end": w.end, "word": w.word, "probability": w.probability}
                         for w in s.words or []]} for s,support in segments if s.text.strip()]
-    return {"segments": turns, "language": language, "device": DEVICE, "compute": compute,"gate":gate,
+    candidates = room_pause_candidates(path) if os.environ.get("GOODQ_PROFILE", "multimodal") == "multimodal" else []
+    return {"segments": turns, "room_pause_candidates": candidates,
+            "language": language, "device": DEVICE, "compute": compute,"gate":gate,
             "broadband_denoised":filtered,
             "revision": LOCK[key]["revision"],
             "runtime": [faster_whisper.__version__, ctranslate2.__version__]}

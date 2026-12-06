@@ -43,9 +43,35 @@ def execute(*args):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE).stdout
 
 
+class WorkerMemoryError(RuntimeError):
+    """A failed worker reported that its allocator could not reserve memory."""
+
+
+def run_worker(*args):
+    # Forward diagnostics live. Retain only enough bytes to recognize a
+    # message split between reads. An exit status alone is ambiguous.
+    markers = (b"mkl_malloc: failed to allocate memory", b"ggml_assert(ctx->mem_buffer != null)")
+    overlap = max(map(len, markers)) - 1
+    tail = b""
+    allocation_failed = False
+    with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+        while chunk := process.stderr.read1(8192):
+            sys.stderr.buffer.write(chunk)
+            sys.stderr.buffer.flush()
+            data = tail + chunk.lower()
+            allocation_failed |= any(marker in data for marker in markers)
+            tail = data[-overlap:]
+        code = process.wait()
+    if code and allocation_failed:
+        raise WorkerMemoryError("Worker memory allocation failed. Free memory and rerun ingest "
+                                "on the same source and library to resume verified stages.")
+    if code:
+        raise subprocess.CalledProcessError(code, args)
+
+
 def inference(kind, source, output):
     var = "GOODQ_ASR_PYTHON" if kind == "speech" else "GOODQ_VISION_PYTHON"
-    execute(os.environ[var], "-I", Path(__file__).with_name("inference.py"),
+    run_worker(os.environ[var], "-I", Path(__file__).with_name("inference.py"),
             kind, source, output)
 
 
@@ -136,7 +162,7 @@ def exclude_pauses(turns, pauses, duration, edges_only):
     return result
 
 
-def trim_speaker_pauses(turns, wav):
+def trim_speaker_pauses(turns, wav, room_candidates=()):
     """Trim short-clip turns inside sustained zero PCM or a stationary noise floor."""
     if not turns:
         return []
@@ -149,6 +175,7 @@ def trim_speaker_pauses(turns, wav):
     rules = [(silent, 8, 0, False)]
     if len(frames) >= 20 and sum(silent) * 10 < len(frames):
         rules.extend(noise_pause_rules(frames, block))
+    original = turns
     for mask, minimum, margin, edges_only in rules:
         pauses = []
         start = 0
@@ -158,6 +185,16 @@ def trim_speaker_pauses(turns, wav):
                 pauses.append(((start + margin * block) / rate, (end - margin * block) / rate))
             start = end
         turns = exclude_pauses(turns, pauses, length / rate, edges_only)
+    if room_candidates:
+        # Expand only where the independent PCM rules already cut the same
+        # speaker's turn. A native onset or offset alone cannot seed a cut.
+        seeds = {edge for turn in turns for edge in (turn["start"], turn["end"])
+                 if any(t["speaker"] == turn["speaker"] and t["start"] < edge < t["end"]
+                        for t in original)}
+        pauses = sorted((a + .08, b - .08) for a, b in room_candidates
+                        if any(a < edge < b for edge in seeds))
+        if pauses:
+            turns = exclude_pauses(turns, pauses, length / rate, False)
     return turns
 
 
@@ -276,6 +313,7 @@ def ingest(exe, root, source, *args):
             return {**job, "reused": True}
         job.update(status="running", source=str(source))
         job.pop("error", None)
+        job.pop("failure_kind", None)
         atomic_json(state, job)
 
         def stage(name, extension, build):
@@ -343,7 +381,7 @@ def ingest(exe, root, source, *args):
                 mode = ["--offline", "--onset", "0.45", "--min-duration-on", "0.24",
                         "--min-duration-off", "1.0", "--pad-onset", "0.06",
                         "--pad-offset", "0.12"] if short_input else []
-                execute(os.environ["GOODQ_DIAR_BIN"], "diarize", diar_input, "--model", model,
+                run_worker(os.environ["GOODQ_DIAR_BIN"], "diarize", diar_input, "--model", model,
                         "--device", "cpu", "--format", "json", "-o", out, *mode)
                 # The diarizer's last analysis window can extend past the source.
                 stream_duration = audio.get("duration")
@@ -356,10 +394,13 @@ def ingest(exe, root, source, *args):
                     end = min(duration, turn["end"] - offset)
                     if start < end:
                         bounded.append({**turn, "start": start, "end": end})
-                diarized["segments"] = trim_speaker_pauses(bounded, wav) if short_input else bounded
+                if short_input:
+                    candidates = load(folder / "speech.json").get("room_pause_candidates", [])
+                    bounded = trim_speaker_pauses(bounded, wav, candidates)
+                diarized["segments"] = bounded
                 atomic_json(out, diarized)
                 if policy["voice_exemplars"]:
-                    execute(os.environ["GOODQ_ASR_PYTHON"],"-I",Path(__file__).with_name("voice.py"),wav,out)
+                    run_worker(os.environ["GOODQ_ASR_PYTHON"],"-I",Path(__file__).with_name("voice.py"),wav,out)
             else:
                 inference(kind, wav, out)
             result = load(out)
@@ -391,7 +432,7 @@ def ingest(exe, root, source, *args):
                 stage("ocr","sqlite",lambda out: execute(exe,"import",out,source))
                 stage("vision","json",lambda out: inference("visual",folder/"ocr.sqlite",out))
             if visual and profile == "multimodal":
-                stage("perception","json",lambda out: execute(os.environ["GOODQ_OCR_PYTHON"],"-I",
+                stage("perception","json",lambda out: run_worker(os.environ["GOODQ_OCR_PYTHON"],"-I",
                     Path(__file__).with_name("perception.py"),folder/"ocr.sqlite",out))
                 stage("caption","json",lambda out: inference("caption",folder/"ocr.sqlite",out))
             if kind in ("video","audio") and profile=="multimodal":
@@ -431,6 +472,8 @@ def ingest(exe, root, source, *args):
             if not source.is_file() or digest(source) != sha:
                 job["stages"].clear()
             job.update(status="failed", error=str(exc))
+            if isinstance(exc, WorkerMemoryError):
+                job["failure_kind"] = "worker_memory"
             atomic_json(state, job)
             raise
         return {**job, "reused": False}

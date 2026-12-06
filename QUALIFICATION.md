@@ -254,6 +254,27 @@ Across 36 faint-solo probes using three real backgrounds, correctly attributed s
 
 Median CPU postprocessing for the 156 room-tone mixes rose from 50.2 to 116.5 ms per file. Six alternating same-session full ingests on GOOD-CUBE had medians of 32.67 and 30.27 s across all stages, including 1.656 and 1.688 s for the speaker stage. Per-file ingest times varied in both directions. The two promoted libraries retained 1,603,024 and 1,603,021 bytes.
 
+### The 9.30–10.20 s pause between reader passages
+
+At `e76127f2` the native diarizer carried Speaker 2 across this 900 ms pause on all six room-tone fixtures. The PCM filter recognized the same 210 ms of steady noise in each mix. Its two 80 ms margins left only 9.50–9.55 s clear. The other room-tone rule found at most 300 ms of stable background in the gap and requires 500 ms. All six fixtures reuse the same AMI noise excerpt.
+
+The short-clip path now checks possible pauses with the speech worker's existing local voice activity detector. It checks the whole passage and shorter, independently gain-normalized windows. The speaker stage can extend an existing acoustic cut only after those checks agree. An 80 ms margin protects speech at uncertain boundaries.
+
+| Six public fixtures combined | Previous | Updated |
+| --- | ---: | ---: |
+| False speech at 9.30–10.20 s | 5.10 s | 0.76 s |
+| False speech across all labeled pauses | 20.87 s | 13.74 s |
+| Overlap-inclusive DER | 41.50% | 28.64% |
+| Missed reference speech | 1.16 speaker-s | 1.16 speaker-s |
+
+Each target pause still has 90–140 ms of false speech at its boundaries. Removing the margin cleared all six but erased 130 ms of previously detected faint speech across three probes. At 80 ms, all 138 faint-solo probes retained their previous speaker coverage and attribution. These include 36 passages inserted directly into the target gap and 48 further mixtures with varied insertion positions, readers, background offsets and signal-to-noise ratios.
+
+Across 156 room-tone mixes spanning 0–25 dB, false speech fell from 384.55 to 264.15 s, false overlap from 69.60 to 50.00 s and DER from 31.32% to 22.54%. All 87.47 s of correct overlap survived. The 156 clean mixes stayed at 2.96% DER with no false speech in digital silence. The 156 white-noise mixes stayed at 13.75% DER with 138.84 s of false speech. Every directed overlap probe kept its duration across all three sweeps. The standalone AMI minute stayed at 17.31% DER and the three neighboring minutes stayed at 11.70% pooled. Reader and review modes played both speakers through the full 99 ms AMI hit and the full 370 ms reader hit after reopening.
+
+After GOOD-CUBE recovered from host memory pressure, all six source pairs completed on their first attempts in 12 fresh libraries with alternating build order. Median full ingest was 18.21 s at `e76127f2` and 18.28 s on the updated build. The six promoted libraries occupied 2,025,082 and 2,025,599 bytes respectively. The 156-file room-tone sweep measured 65.5 and 97.9 ms per file for the pause decision, including the updated validation worker call.
+
+An actual ingest interrupted by a failed Whisper allocation resumed with its original job ID and run and retained its checksummed media stage. A controlled worker failure exercised the updated CLI under normal memory conditions. The interrupted stage and `worker_memory` failure kind were recorded, and the normal worker resumed the same job. Failed and resumed attempts are excluded from the fresh-ingest times above.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

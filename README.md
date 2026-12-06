@@ -13,6 +13,8 @@ $job = .\goodq.exe ingest .\library .\recording.mp4 | ConvertFrom-Json
 
 Open the printed loopback address. Ingest writes checksummed artifacts under a content- and configuration-specific job ID. A retry resumes completed stages. Promotion makes the timeline visible. Keep the original media available for playback. Saved OCR frames and evidence remain readable independently.
 
+If a worker reports a memory allocation failure, the job records `failure_kind` as `worker_memory` and `active` identifies the interrupted stage. Once memory is available, rerun the original ingest command with the same build, source and library. The importer verifies each completed artifact before reusing it. Use a fresh library when measuring full-ingest time.
+
 | Task | Command following `goodq.exe` |
 | --- | --- |
 | Inspect a recording | `recordings LIB`, `timeline LIB JOB`, `related LIB EVIDENCE` |

@@ -12,13 +12,13 @@ from staging import trim_speaker_pauses
 
 
 class ShortSpeakerTurns(unittest.TestCase):
-    def trim(self, samples, *turns):
+    def trim(self, samples, *turns, candidates=()):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "clip.wav"
             with wave.open(str(path), "wb") as pcm:
                 pcm.setparams((1, 2, 16000, 0, "NONE", ""))
                 pcm.writeframes(samples)
-            return trim_speaker_pauses(list(turns), path)
+            return trim_speaker_pauses(list(turns), path, candidates)
 
     def test_splits_both_tracks_only_at_sustained_digital_silence(self):
         quiet = b"\x01\x00" * 1600
@@ -38,6 +38,17 @@ class ShortSpeakerTurns(unittest.TestCase):
     def test_discards_predictions_entirely_inside_silence(self):
         turn = {"speaker": 1, "start": 0.02, "end": 0.08}
         self.assertEqual(self.trim(bytes(2 * 1601), turn), [])
+
+    def test_verified_pause_requires_an_acoustic_cut_and_keeps_edge_margins(self):
+        signal = b"\x01\x00" * 8000
+        turn = {"speaker": 1, "start": 0.0, "end": 1.5}
+        candidate = [(0.3, 1.2)]
+        self.assertEqual(self.trim(signal * 3, turn, candidates=candidate), [turn])
+        pcm = signal + bytes(len(signal)) + signal
+        kept = self.trim(pcm, turn, candidates=candidate)
+        self.assertEqual(len(kept), 2)
+        self.assertAlmostEqual(kept[0]["end"], .38)
+        self.assertAlmostEqual(kept[1]["start"], 1.12)
 
     def test_room_tone_trims_exposed_turn_edges_and_preserves_a_continuous_turn(self):
         rng = random.Random(8371)

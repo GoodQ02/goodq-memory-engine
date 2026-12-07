@@ -162,7 +162,7 @@ def exclude_pauses(turns, pauses, duration, edges_only):
     return result
 
 
-def trim_speaker_pauses(turns, wav, room_candidates=()):
+def trim_speaker_pauses(turns, wav, room_candidates=(), local_pauses=()):
     """Trim short-clip turns inside sustained zero PCM or a stationary noise floor."""
     if not turns:
         return []
@@ -195,6 +195,16 @@ def trim_speaker_pauses(turns, wav, room_candidates=()):
                         if any(a < edge < b for edge in seeds))
         if pauses:
             turns = exclude_pauses(turns, pauses, length / rate, False)
+    # A local contrast dip may split a long solo turn only when that same
+    # turn covers both verified speech shoulders, with no competing turn.
+    cuts = []
+    for a, b in local_pauses:
+        left, right = a - .35, b + .35
+        touching = [t for t in turns if t["start"] < right and left < t["end"]]
+        if len(touching) == 1 and touching[0]["start"] <= left and right <= touching[0]["end"]:
+            cuts.append((a + .08, b - .08))
+    if cuts:
+        turns = exclude_pauses(turns, sorted(cuts), length / rate, False)
     return turns
 
 
@@ -395,8 +405,9 @@ def ingest(exe, root, source, *args):
                     if start < end:
                         bounded.append({**turn, "start": start, "end": end})
                 if short_input:
-                    candidates = load(folder / "speech.json").get("room_pause_candidates", [])
-                    bounded = trim_speaker_pauses(bounded, wav, candidates)
+                    speech = load(folder / "speech.json")
+                    bounded = trim_speaker_pauses(bounded, wav, speech.get("room_pause_candidates", []),
+                                                  speech.get("local_room_pauses", []))
                 diarized["segments"] = bounded
                 atomic_json(out, diarized)
                 if policy["voice_exemplars"]:

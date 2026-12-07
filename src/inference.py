@@ -82,7 +82,23 @@ def supported_speech(path, engine):
     return supported, info.language, filtered
 
 
-def room_pause_candidates(path):
+def local_contrast_gaps(frames):
+    """Locate sustained dips in the 200–500 Hz band below both nearby shoulders."""
+    import numpy as np
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    spectrum = np.fft.rfft(frames * np.hanning(160), axis=1)
+    power = (abs(spectrum[:, 2:6]) ** 2).sum(axis=1)
+    smooth = np.median(sliding_window_view(np.pad(power, 2, mode="edge"), 5), axis=1)
+    windows = sliding_window_view(np.pad(smooth, 200, mode="edge"), 201)
+    shoulder = np.quantile(windows, .85, axis=1)
+    low = smooth * 16 < np.minimum(shoulder[:len(frames)], shoulder[200:])
+    edges = np.flatnonzero(np.diff(np.r_[False, low, False]))
+    return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2])
+            if 60 <= b - a <= 150 and a >= 35 and b + 35 <= len(frames)]
+
+
+def room_pause_candidates(path, segments):
     """Verify short dips in colored room noise using the worker's local speech detector."""
     import wave
     import numpy as np
@@ -90,19 +106,47 @@ def room_pause_candidates(path):
 
     with wave.open(str(path), "rb") as pcm:
         if (pcm.getnchannels(), pcm.getsampwidth(), pcm.getframerate()) != (1, 2, 16000):
-            return []
+            return [], []
         if not 8000 <= pcm.getnframes() <= 960000:
-            return []
+            return [], []
         audio = np.frombuffer(pcm.readframes(pcm.getnframes()), "<i2").astype(np.float32) / 32768
     frames = audio[:len(audio) // 160 * 160].astype(np.float64).reshape(-1, 160)
     power = (frames ** 2).mean(axis=1)
     floor, quiet_limit, foreground = np.quantile(power, [.1, .2, .9])
-    if floor <= 0 or foreground < 100 * floor or np.count_nonzero(power == 0) * 10 >= len(frames):
-        return []
+    if floor <= 0 or np.count_nonzero(power == 0) * 10 >= len(frames):
+        return [], []
     quiet = frames[power <= quiet_limit]
     energy = (quiet[:, :-1] ** 2).sum()
     if not energy or (quiet[:, 1:] * quiet[:, :-1]).sum() < .5 * energy:
-        return []
+        return [], []
+
+    def peak(samples):
+        scaled = samples * (.035 / max(np.sqrt(np.mean(samples ** 2)), 1e-9))
+        padded = np.pad(np.clip(scaled, -1, 1), (0, -len(samples) % 512))
+        return float(get_vad_model()(padded).max())
+
+    def quiet_contexts(a, b, threshold):
+        passage = audio[a * 160:b * 160]
+        inner = passage[640:-640]
+        if peak(inner) >= .2 or peak(inner[::-1]) >= threshold:
+            return False
+        # Shorter windows give a faint voice inside a gap its own veto.
+        last = max(0, len(inner) - 6144)
+        starts = sorted({*range(0, last, 2048), last})
+        windows = [passage, *(inner[i:i + 6144] for i in starts)]
+        return all(peak(part) < threshold and peak(part[::-1]) < threshold for part in windows)
+
+    if foreground < 100 * floor:
+        words = [w for segment in segments for w in segment["words"] if w["probability"] >= .7]
+        local = []
+        for a, b in local_contrast_gaps(frames):
+            if any(w["start"] < b / 100 and w["end"] > a / 100 for w in words):
+                continue
+            left = audio[(a - 35) * 160:a * 160]
+            right = audio[b * 160:(b + 35) * 160]
+            if quiet_contexts(a, b, .35) and peak(left) >= .7 and peak(right) >= .7:
+                local.append([a / 100, b / 100])
+        return [], local
 
     mid = frames.reshape(len(frames), 40, 4).mean(axis=2)
     bands = np.stack((power, (np.diff(frames) ** 2).mean(axis=1), (np.diff(mid) ** 2).mean(axis=1)))
@@ -115,30 +159,13 @@ def room_pause_candidates(path):
     # the combined interval can veto it independently of either quiet side.
     proposals = gaps + [(a, d) for (a, b), (c, d) in zip(gaps, gaps[1:]) if c - b <= 32]
 
-    def peak(samples):
-        scaled = samples * (.035 / max(np.sqrt(np.mean(samples ** 2)), 1e-9))
-        padded = np.pad(np.clip(scaled, -1, 1), (0, -len(samples) % 512))
-        return float(get_vad_model()(padded).max())
-
     accepted = []
     for a, b in sorted(set(proposals)):
         if not (30 <= b - a <= 150 and 4 <= a and b <= len(frames) - 4):
             continue
-        passage = audio[a * 160:b * 160]
-        inner = passage[640:-640]
-        if peak(inner) >= .2:
-            continue
-        # Check the boundaries and shorter windows independently. Reversing
-        # the context gives the detector a second opportunity to veto a cut.
-        last = max(0, len(inner) - 6144)
-        windows = [passage]
-        for i in sorted({*range(0, last, 2048), last}):
-            windows.append(inner[i:i + 6144])
-        if peak(inner[::-1]) >= .5:
-            continue
-        if all(peak(part) < .5 and peak(part[::-1]) < .5 for part in windows):
+        if quiet_contexts(a, b, .5):
             accepted.append([a / 100, b / 100])
-    return accepted
+    return accepted, []
 
 
 def speech(path):
@@ -165,8 +192,11 @@ def speech(path):
               "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob, "support":support,
               "words": [{"start": w.start, "end": w.end, "word": w.word, "probability": w.probability}
                         for w in s.words or []]} for s,support in segments if s.text.strip()]
-    candidates = room_pause_candidates(path) if os.environ.get("GOODQ_PROFILE", "multimodal") == "multimodal" else []
+    candidates, local = ([], [])
+    if os.environ.get("GOODQ_PROFILE", "multimodal") == "multimodal":
+        candidates, local = room_pause_candidates(path, turns)
     return {"segments": turns, "room_pause_candidates": candidates,
+            "local_room_pauses": local,
             "language": language, "device": DEVICE, "compute": compute,"gate":gate,
             "broadband_denoised":filtered,
             "revision": LOCK[key]["revision"],

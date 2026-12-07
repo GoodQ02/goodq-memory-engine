@@ -275,6 +275,27 @@ After GOOD-CUBE recovered from host memory pressure, all six source pairs comple
 
 An actual ingest interrupted by a failed Whisper allocation resumed with its original job ID and run and retained its checksummed media stage. A controlled worker failure exercised the updated CLI under normal memory conditions. The interrupted stage and `worker_memory` failure kind were recorded, and the normal worker resumed the same job. Failed and resumed attempts are excluded from the fresh-ingest times above.
 
+### Local contrast in two other AMI rooms
+
+Four 45-second excerpts from IS1009c, IS1008a, TS3003a and TS3007c were ingested from scratch against `20c48fcd`. Each recording also had a matched copy with four faint, same-recording words inserted at −6 or 0 dB relative to the local room sound. IS1008a was the tuning recording for this change. DER includes simultaneous speakers and uses no scoring collar. False speech counts elapsed time with a speaker label during annotated absence of both words and nonverbal vocalizations.
+
+| Recordings | False speech, baseline → candidate | DER, baseline → candidate |
+| --- | ---: | ---: |
+| Idiap originals | 3.200 → 2.540 s | 10.36% → 9.37% |
+| TNO originals | 1.000 → 1.000 s | 8.96% → 8.96% |
+| All four originals | 4.200 → 3.540 s | 9.63% → 9.16% |
+| Four matched copies | 7.365 → 7.365 s | 14.49% → 14.49% |
+
+The IS1008a recording had 17.97 dB of overall contrast. Its diarizer assigned one continuous speaker across the reference pause at 173.020–173.930 s. The short-clip path now checks local contrast and speech activity on both sides of a dip. Confident transcript words and competing speaker turns can veto a cut. On IS1009c the word “we” vetoed a dip that the acoustic checks alone would have accepted.
+
+In IS1008a, 173.200–173.860 s cleared. The two edges retained 250 ms of false speech. Simply dropping the 80 ms margins would still leave 100 ms and cut 10 ms of the next annotated speech. The number of natural pauses with any false speaker label stayed at 23 of 25. Seven of the eight speaker timelines stayed identical.
+
+All eight original faint probes retained their correct speaker for the full 370 ms. Among the 16 inserted probes, both builds had five full matches, two partial matches and nine misses. At the matched IS1008a pause, the word “something” retained the correct speaker and one extra speaker for all 370 ms. Reproduce the IS1008a comparison fixture with `python tests/ami_local_pause.py EXE IS1008a.Array1-01.wav NEW_DIRECTORY`. The test generates and checks both fixture hashes, then verifies the promoted timelines through the CLI. [Public AMI source audio](https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/IS1008a/audio/IS1008a.Array1-01.wav)
+
+Both builds reopened in reader and review mode. Across those four sessions, 60 correct-speaker results played and 36 reference misses were checked by playing the source. The target pause and matched insertion were also replayed through their result buttons. The reader served the expected source bytes, sought to the selected turn and advanced through the test window while decoding audio.
+
+Median full ingest across eight fixtures was 26.25 s on the baseline and 26.82 s on the candidate. The first baseline ingest after a workstation restart took 58.29 s. Repeating that recording with both builds warm and fresh libraries took 24.51 and 24.30 s respectively. Across the other seven pairs, the median per-file difference was +0.40 s. The eight-recording libraries occupied 2,365,457 and 2,366,242 bytes after promotion.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

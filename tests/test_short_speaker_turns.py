@@ -12,13 +12,26 @@ from staging import trim_speaker_pauses
 
 
 class ShortSpeakerTurns(unittest.TestCase):
-    def trim(self, samples, *turns, candidates=()):
+    def trim(self, samples, *turns, candidates=(), local=()):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "clip.wav"
             with wave.open(str(path), "wb") as pcm:
                 pcm.setparams((1, 2, 16000, 0, "NONE", ""))
                 pcm.writeframes(samples)
-            return trim_speaker_pauses(list(turns), path, candidates)
+            return trim_speaker_pauses(list(turns), path, candidates, local)
+
+    def test_local_dip_only_splits_one_continuous_speaker(self):
+        pcm = b"\x01\x00" * 48000
+        turn = {"speaker": 1, "start": .1, "end": 2.9}
+        local = [(1.0, 1.8)]
+        kept = self.trim(pcm, turn, local=local)
+        self.assertEqual(len(kept), 2)
+        self.assertAlmostEqual(kept[0]["end"], 1.08)
+        self.assertAlmostEqual(kept[1]["start"], 1.72)
+        quiet_voice = {"speaker": 2, "start": 1.2, "end": 1.5}
+        self.assertEqual(self.trim(pcm, turn, quiet_voice, local=local), [turn, quiet_voice])
+        handoff = [{**turn, "end": 1.32}, {**quiet_voice, "start": 1.5, "end": 2.9}]
+        self.assertEqual(self.trim(pcm, *handoff, local=local), handoff)
 
     def test_splits_both_tracks_only_at_sustained_digital_silence(self):
         quiet = b"\x01\x00" * 1600

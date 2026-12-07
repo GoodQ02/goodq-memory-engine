@@ -73,6 +73,8 @@ fn main() -> Result<()> {
         );
         println!("  sighting-references LIB | serve-review LIB [PORT]");
         println!("  voice-suggestions LIB VOICE");
+        println!("  sequence LIB OBJECT_A OBJECT_B [JOB [START END]]");
+        println!("  history-options LIB | history-compare LIB REFERENCE EVENT");
         println!(
             "  find-month|save-month-view LIB MONTH [PERSON_ID] | month-views LIB | open-month-view LIB VIEW_KEY"
         );
@@ -121,6 +123,9 @@ fn main() -> Result<()> {
             | "save-month-view"
             | "month-views"
             | "open-month-view"
+            | "sequence"
+            | "history-options"
+            | "history-compare"
             | "review-month"
     ) {
         let dir = tempfile::tempdir()?;
@@ -140,6 +145,12 @@ fn main() -> Result<()> {
             ("sightings.py", include_str!("sightings.py")),
             ("filming_dates.py", include_str!("filming_dates.py")),
             ("filming-dates.js", include_str!("filming-dates.js")),
+            ("claims.py", include_str!("claims.py")),
+            ("sequence.py", include_str!("sequence.py")),
+            ("sequence.js", include_str!("sequence.js")),
+            ("history.py", include_str!("history.py")),
+            ("history.js", include_str!("history.js")),
+            ("evidence.js", include_str!("evidence.js")),
             ("object_appearance.py", include_str!("object_appearance.py")),
         ] {
             fs::write(dir.path().join(name), data)?;

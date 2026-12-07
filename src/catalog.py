@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 import hashlib
 
+from claims import source_kind, speech_focus, speech_candidate
 from staging import atomic_json, checked_job, digest, inference, job_dir, job_writer, load
 
 SCHEMA = """
@@ -184,6 +185,9 @@ def unpack(row):
     result = dict(row)
     result["detail"] = json.loads(result["detail"])
     result["reviewed"] = bool(result["reviewed"])
+    result["source_kind"] = source_kind(result["kind"])
+    result["review_state"] = ("owner_created" if result["kind"] == "event" else
+                              "owner_corrected" if result["reviewed"] else "unreviewed")
     return result
 
 
@@ -210,11 +214,13 @@ def timeline(root, key):
         return [unpack(r) for r in db.execute(SELECT+" WHERE e.recording=? ORDER BY e.start,e.kind,e.id",(key,))]
 
 
-def correct(root, id_, text):
+def correct(root, id_, text, expected_text=None):
     with closing(connect(root,True)) as db, db:
-        row = db.execute("SELECT kind FROM evidence JOIN published ON published.id=evidence.recording WHERE evidence.id=?",(id_,)).fetchone()
-        if not row or row[0] not in ("speech","ocr","caption","object","event","page"):
+        row = db.execute(SELECT+" WHERE e.id=?", (id_,)).fetchone()
+        if not row or row["kind"] not in ("speech","ocr","caption","object","event","page"):
             raise ValueError("unknown or ineligible text observation")
+        if expected_text is not None and row["text"] != expected_text:
+            raise ValueError("text changed since it was opened")
         db.execute("INSERT INTO corrections VALUES(?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text",(id_,text))
         db.execute("DELETE FROM words WHERE id=?",(id_,))
         if text.strip():
@@ -413,7 +419,9 @@ def sighting_reviews(db, where="", args=()):
 
 def export(root,key):
     import filming_dates
+    import history
     with closing(connect(root)) as db:
+        db.execute("BEGIN")
         row=db.execute("SELECT id,sha,duration,media FROM published WHERE id=?",(key,)).fetchone()
         if not row:
             raise ValueError("unknown recording")
@@ -422,8 +430,11 @@ def export(root,key):
             WHERE e.recording=?""",(key,))]
         sightings = [dict(pair) for pair in sighting_reviews(db, " WHERE a.recording=? OR b.recording=?", (key,key))]
         dates = filming_dates.saved_decisions(db,key)
-    return {"schema":1,"recording":dict(row),"timeline":timeline(root,key),"reviewed_people":labels,
-            "sighting_reviews":sightings,"filming_dates":dates}
+        events = history.export_reviews(db,key)
+        observations = [unpack(r) for r in db.execute(SELECT+
+            " WHERE e.recording=? ORDER BY e.start,e.kind,e.id",(key,))]
+    return {"schema":1,"recording":dict(row),"timeline":observations,"reviewed_people":labels,
+            "sighting_reviews":sightings,"filming_dates":dates,"owner_event_reviews":events}
 
 
 def withdraw(root,key):
@@ -485,9 +496,11 @@ def encode_texts(rows):
         return load(out)["items"]
 
 
-def semantic(root, query, *, speech_only=False, query_vector=None):
+def semantic(root, query, *, speech_only=False, query_vector=None, alternatives=False):
     if not query.strip():
         raise ValueError("empty query")
+    if not (root/"catalog.sqlite").exists():
+        return []
     index = []
     changes = []
     with closing(connect(root)) as db:
@@ -511,31 +524,25 @@ def semantic(root, query, *, speech_only=False, query_vector=None):
         if not index and not changes:
             return []
         if query_vector is None:
-            query_item, *updated = encode_texts([{"id":None,"text":query}, *changes])
+            focus = speech_focus(query) if speech_only else query
+            query_item, *updated = encode_texts([{"id":None,"text":focus}, *changes])
             query_vector = query_item["vector"]
         else:
             updated = encode_texts(changes) if changes else []
-        ranked = ((sum(a*b for a,b in zip(query_vector,item["vector"],strict=True)),item["id"])
+        ranked = ((sum(a*b for a,b in zip(query_vector,item["vector"],strict=True)),item["id"],item.get("text",""))
                   for item in index+updated)
         if speech_only:
-            # Only the strongest speech observation is a reader suggestion. Its score
-            # is cosine similarity between normalized embeddings, not a probability.
-            score,key = max(ranked)
-            ranked = [(score,key)] if score >= 0.65 else []
+            ranked = speech_candidate(query, ranked, alternatives=alternatives)
         else:
             ranked = sorted(ranked, reverse=True)[:20]
         return [{"score":score, **unpack(db.execute(SELECT+" WHERE e.id=?", (key,)).fetchone())}
-                for score,key in ranked]
+                for score,key,_ in ranked]
 
 
 
 def ask(root,query):
-    hits=find(root,query)
-    if not hits:
-        hits=[r for r in semantic(root,query) if r["score"]>=0.5]
-    return {"status":"evidence_found" if hits else "insufficient_evidence",
-            "citations":[{k:r[k] for k in ("id","recording","kind","start","end","text","reviewed")}
-                         for r in hits[:5]]}
+    from claims import answer
+    return answer(root,query)
 
 
 def related(root, evidence_id):

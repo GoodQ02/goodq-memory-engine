@@ -34,9 +34,9 @@ def explicit_dates(text):
 
 def candidate(row, dates):
     item = catalog.unpack(row)
-    # Quote the original extraction against which the date was identified.
     return {**{k:item[k] for k in ("id","recording","kind","start","end")},
-            "text":item["original"], "detail":{k:item["detail"][k] for k in ("frame_id","bbox")
+            "text":item["text"], "original":item["original"], "reviewed":item["reviewed"],
+            "detail":{k:item["detail"][k] for k in ("frame_id","bbox")
                                                if k in item["detail"]}, "dates":dates}
 
 
@@ -46,7 +46,7 @@ def state(db, recording):
     items = []
     for row in db.execute(catalog.SELECT + """ WHERE e.recording=? AND e.kind IN ('speech','ocr')
                              ORDER BY e.start,e.id""", (recording,)):
-        dates = explicit_dates(row["original"])
+        dates = explicit_dates(row["text"])
         if dates:
             items.append(candidate(row, dates))
     return {"candidates":items, "decisions":saved_decisions(db, recording)}
@@ -66,8 +66,12 @@ def _matching_decisions(db, condition, args):
         sources = []
         for key, value in (("spoken_id","spoken_date"), ("overlay_id","overlay_date")):
             original = db.execute(catalog.SELECT + " WHERE e.id=?", (row[key],)).fetchone()
-            sources.append(candidate(original, [row[value]]))
+            source = candidate(original, [row[value]])
+            column = "spoken_text" if key == "spoken_id" else "overlay_text"
+            source["review_text"] = row[column] if column in row.keys() and row[column] is not None else source["original"]
+            sources.append(source)
         item = decision(sources[0], row["spoken_date"], sources[1], row["overlay_date"], row["year"], row["month"])
+        item["source_changed"] = any(s["text"] != s["review_text"] for s in sources)
         if "start_seconds" in row.keys() and row["start_seconds"] is not None:
             item["interval"] = {"start":row["start_seconds"], "end":row["end_seconds"]}
         yield row["recording"], item
@@ -172,6 +176,8 @@ def search_month(root, query, person_id=None, *, saved=False):
         results = []
         faces = {}
         for key,item in _matching_decisions(db, condition, args):
+            if item["source_changed"]:
+                continue
             if person:
                 if key not in faces:
                     faces[key] = _reviewed_faces(db,key,person)
@@ -202,7 +208,7 @@ def read(root, recording):
         return state(db, recording)
 
 
-def review(root, recording, spoken_id, spoken_date, overlay_id, overlay_date, start=None, end=None, *, remove=False):
+def review(root, recording, spoken_id, spoken_date, overlay_id, overlay_date, start=None, end=None, *, remove=False, expected_texts=None):
     with closing(catalog.connect(root, True)) as db, db:
         args = (recording, spoken_id, spoken_date, overlay_id, overlay_date)
         if remove:
@@ -216,10 +222,13 @@ def review(root, recording, spoken_id, spoken_date, overlay_id, overlay_date, st
         for key, kind, value in ((spoken_id,"speech",spoken_date), (overlay_id,"ocr",overlay_date)):
             row = db.execute(catalog.SELECT + " WHERE e.id=? AND e.kind=? AND e.recording=?",
                              (key, kind, recording)).fetchone()
-            dates = explicit_dates(row["original"]) if row else []
+            dates = explicit_dates(row["text"]) if row else []
             if value not in dates:
-                raise ValueError("choose a date from each original observation in the same recording")
+                raise ValueError("choose a date from each current observation in the same recording")
             sources.append(candidate(row, [value]))
+        texts = [s["text"] for s in sources]
+        if expected_texts is not None and expected_texts != texts:
+            raise ValueError("the selected date evidence has changed")
         if spoken_date[:7] != overlay_date[:7]:
             raise ValueError("the selected observations do not share a month and year")
         shared = date.fromisoformat(spoken_date)
@@ -232,10 +241,16 @@ def review(root, recording, spoken_id, spoken_date, overlay_id, overlay_date, st
             if not 0 <= start < end <= duration or not all(
                     start <= s["start"] < end and s["end"] <= end for s in sources):
                 raise ValueError("interval must include both source moments and fit the recording")
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(filming_month_reviews)")}
+        if "spoken_text" not in columns:
+            db.execute("ALTER TABLE filming_month_reviews ADD COLUMN spoken_text TEXT")
+            db.execute("ALTER TABLE filming_month_reviews ADD COLUMN overlay_text TEXT")
         db.execute("""INSERT INTO filming_month_reviews(recording,spoken_id,spoken_date,overlay_id,overlay_date,
-                   year,month,start_seconds,end_seconds) VALUES(?,?,?,?,?,?,?,?,?)
+                   year,month,start_seconds,end_seconds,spoken_text,overlay_text) VALUES(?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(recording,spoken_id,spoken_date,overlay_id,overlay_date) DO UPDATE SET
-                   start_seconds=excluded.start_seconds,end_seconds=excluded.end_seconds
-                   WHERE excluded.start_seconds IS NOT NULL""", (*args,shared.year,shared.month,start,end))
+                   start_seconds=coalesce(excluded.start_seconds,start_seconds),
+                   end_seconds=coalesce(excluded.end_seconds,end_seconds),
+                   spoken_text=excluded.spoken_text,overlay_text=excluded.overlay_text""",
+                   (*args,shared.year,shared.month,start,end,*texts))
         return next(d for d in saved_decisions(db, recording)
                     if (d["spoken"]["id"],d["spoken"]["date"],d["on_screen"]["id"],d["on_screen"]["date"]) == args[1:])

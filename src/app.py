@@ -7,6 +7,8 @@ from staging import ingest
 import catalog
 import sightings
 import filming_dates
+import sequence
+import history
 from snapshot import backup
 from reader import serve
 
@@ -31,6 +33,8 @@ def main():
     commands.update({"filming-dates": filming_dates.read, "review-month": filming_dates.review})
     commands.update({"find-month":filming_dates.search_month, "save-month-view":filming_dates.save_view,
                      "month-views":filming_dates.views, "open-month-view":filming_dates.open_view})
+    commands.update({"sequence":sequence.compare, "history-options":history.options,
+                     "history-compare":history.compare})
     return commands[action](root,*args)
 
 

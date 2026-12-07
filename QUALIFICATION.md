@@ -296,6 +296,41 @@ Both builds reopened in reader and review mode. Across those four sessions, 60 c
 
 Median full ingest across eight fixtures was 26.25 s on the baseline and 26.82 s on the candidate. The first baseline ingest after a workstation restart took 58.29 s. Repeating that recording with both builds warm and fresh libraries took 24.51 and 24.30 s respectively. Across the other seven pairs, the median per-file difference was +0.40 s. The eight-recording libraries occupied 2,365,457 and 2,366,242 bytes after promotion.
 
+## Revisable recording history
+
+The integration executable with SHA-256 `931d58f27459f8c571e29305e7118b8b95e331ba9ccc566b1c9ae255290ae53b` ingested seven public or generated sources into one library using the large-v3 multimodal configuration. All stage digests matched. An intentionally unavailable vision worker interrupted A. Retry resumed the same job, preserving the OCR digest and write time. The failed job had no published title hit. Promotion made it searchable, and another ingest reused the finished job. The final reader presented frame 69 at 2.76 seconds and played from it. Its saved pixels matched an independent FFmpeg decode, and the served recording matched the input SHA-256.
+
+| Input in ingest order | Published observations | Checked stages | Catalog bytes after promotion |
+| --- | ---: | ---: | ---: |
+| A | 38 | 11 | 172,032 |
+| B | 30 | 11 | 212,992 |
+| C | 52 | 11 | 258,048 |
+| D | 37 | 11 | 294,912 |
+| E | 26 | 11 | 327,680 |
+| F | 24 | 11 | 344,064 |
+| film | 1,633 | 11 | 2,060,288 |
+
+A and B are 12-second mirrored cup/cat clips. A includes an eight-frame overlay, a spoken off-screen dog and a copy date. C is a 12-second title and dialogue excerpt from *Tears of Steel*. D and E contain an astronaut portrait and a stationary motorcycle in reverse orders, with camera pans, a cut, partial occlusion, dimming and overlapping synthetic lines over music. F is independently filmed walking footage along a snowy fence line. The last input is the full *Tears of Steel* film. The final catalog contains 1,840 observations. The library and its retained stage files occupy 87.5 MiB. The film transcript recovered 272/335 reference word occurrences within one second of the subtitle cue. [Scikit-image sample images](https://github.com/scikit-image/scikit-image/tree/v0.24.0/skimage/data) · [Tears of Steel](https://mango.blender.org/) · [Al Nash, BLM Montana/Dakotas, fence walk](https://commons.wikimedia.org/wiki/File:Gimbal_shot_walking_along_fence_line_(49716812698).webm)
+
+| Held-out D/E outcome | Unedited | After a fixture review of the two portrait captions |
+| --- | ---: | ---: |
+| Correct support | 4 | 6 |
+| Correct abstention | 6 | 6 |
+| Missed support | 2 | 0 |
+| Unsupported assertion | 0 | 0 |
+
+All seven recordings were queried with the final executable, SHA-256 `1277bb407d406987cfbfda071fa4b5adf778f650e9cdc253260a8b544da8d996`. Following the change to present competing transcript suggestions, that executable also ingested a fresh A/D/E library through promotion. The older dog passage remained retrievable beside a competing bicycle transcript, each labeled as a possible match.
+
+The 12 outcomes include both directions of the order question on each clip and eight controls over the pair. The two misses were rephrasings of the same visible smile. On a disposable backup, recording the visible expression as an owner correction supplied both answers with a playable citation. Automatic expression recognition remains unqualified. The detector first sampled the second object 4.6 seconds after the cut on D and 3.0 seconds after it on E. In Chrome each of the four cited source moments played with one click. On A, changing a classification took three automated clicks plus text entry. A saved comparison reflected the change and then the withdrawal when reopened.
+
+On the seven-recording library the first A transcript with the off-screen dog ranked **2** for the paraphrase about the animal left at home, compared with **1** before D, E, F and the film were added. Exact transcript wording, related speech and sampled sightings are identified individually in the answer. On the natural fence walk the visual fence question returned two related citations from F. At 5 and 10 seconds its generated captions described the fence. At 15 seconds a caption called the foreground metal bars a bench. An independent decode showed a fence line and metal bars. The questions assigning a builder and asserting a crossing received no supported action or identity.
+
+A separate synthetic catalog grew from 10 recordings and 1,001 observations to 1,000 recordings and 100,001 observations, including repeated object labels. The catalog grew from 282,624 to 13,754,368 bytes. The packaged CLI returned all 1,000 correct orderings in 0.304 seconds in one run. An older, distinct spoken target remained first. This checks catalog growth and known-target lookup. The synthetic rows have no media or inference artifacts. Broader archive precision and cold performance need independent workloads.
+
+Chrome also opened each side of a reviewed before/after event at 4.00 seconds, reopened a read-only review and abstained after the event review was cleared. Another reader test corrected a generated cover-art caption, then reopened the owner text and original caption together. Calendar precision, overlapping sources, duplicate names, link rejection, legacy schema upgrades, backup/export and withdrawal are covered by the history and question tests.
+
+To reproduce, use `tests/history_corpus.py` for A/B/C and `tests/history_stress.py generate` for D/E, then ingest and promote D/E, the fence recording and film into the same library. Run the stress script's `score` and `play` commands with the executable, library and generated manifest. `tests/claim_reader.py` and `tests/sequence_reader.py` take an executable and the A/B/C library. `tests/history_reader.py` and `tests/history_scale.py` take the executable and use disposable fixtures.
+
 ## Open release gates
 
 Additional qualification covers held-out speech under music, missed short speakers, independently labeled scene/event and object-track accuracy, equal-output cold and warm performance, migration of reviewed legacy libraries and a repeat disconnected clean install on the eventual release candidate. The second-host portable install and fresh ingestion passed at `5973d30e`. [Scope and acceptance tests](PARITY.md)

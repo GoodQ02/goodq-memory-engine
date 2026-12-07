@@ -2,6 +2,14 @@
 
 GoodQ turns local recordings into a searchable evidence library. Each hit retains its recording, position, producer output and review state. The Windows CLI uses Rust for frame selection, decoding orchestration and the standalone OCR database. The multimodal pipeline uses local inference workers and SQLite. The reader plays the source recording and can display the lossless frame used for an observation.
 
+## Ask about a recording
+
+Open **Ask about the recordings** in the reader. Try “Which recording shows the cup before the cat?” Open either citation to inspect its frame and play that moment. The comparison uses the first sampled detection of each label. You can also choose two labels, scope the comparison to a recording or a reviewed interval, and bookmark it. Reopening the bookmark queries the current library.
+
+Each answer identifies what its sources support. A transcript can establish what was said. A generated caption can suggest a scene to inspect. A question about a filming month needs a reviewed date covering the cited moment. In `serve-review`, open **Review the description** to correct a caption or other text beside its source. The original stays visible when you reopen the correction.
+
+For “Which recordings show this object before and after the move?”, confirm the object matches, review the filming months, and create an event from its source moments. In the history panel, select the reference object and event, then review the specific dates that bound the event. You can attach a sourced place and a separate personal recollection. The reader shows which sightings fall on each side, with their sources. A changed citation or an overlapping month can leave a comparison unresolved. [Recording history qualification](QUALIFICATION.md#revisable-recording-history)
+
 ## Open a library
 
 ```powershell
@@ -19,7 +27,9 @@ If a worker reports a memory allocation failure, the job records `failure_kind` 
 | --- | --- |
 | Inspect a recording | `recordings LIB`, `timeline LIB JOB`, `related LIB EVIDENCE` |
 | Search text, images or sound | `find LIB PHRASE`, `semantic LIB QUERY`, `similar LIB QUERY`, `sounds LIB QUERY` |
-| Retrieve cited passages | `ask LIB QUERY` |
+| Check a claim and retrieve its sources | `ask LIB QUERY` returns `supported`, `related_passages` or `insufficient_evidence`. Clients that checked for `evidence_found` should inspect the new status and the individual claims. Each claim lists supporting and related evidence IDs. |
+| Compare two first sightings | `sequence LIB OBJECT_A OBJECT_B [JOB [START END]]`. START and END select an existing reviewed interval in source seconds. |
+| Compare reviewed sightings around a dated event | `history-options LIB` lists references and events. Use their evidence IDs with `history-compare LIB REFERENCE EVENT`. |
 | Review text | `correct LIB EVIDENCE "reviewed text"`, `reindex LIB` |
 | Review a filming month | `filming-dates LIB JOB` lists source dates and decisions. In `serve-review`, open **Filming dates**, inspect both sources, and choose **Save month and year**. |
 | Find reviewed filming months across the library | Select **Reviewed filming month** under **Search library by**, enter a month such as **June 1994** and search. In `serve-review`, choose **Save view**. Opening the saved month runs the filter against the currently published recordings and provides both source links for each decision. |

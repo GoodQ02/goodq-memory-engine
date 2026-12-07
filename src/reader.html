@@ -20,6 +20,7 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 #date-panel{margin-top:1rem}#date-panel summary{cursor:pointer;font-weight:600}
 #date-panel button{margin:.2rem .3rem .2rem 0}#date-panel label{margin-top:.8rem}
 #view-links a{display:inline-block;color:#c2e3ff;margin:.2rem .8rem .2rem 0}
+details>summary{cursor:pointer}#ask-panel,#sequence-panel,#history-panel{border-top:1px solid #526069;padding:.6rem 0}#answer button,#history-panel button,#sequence-panel button{margin:.2rem .35rem .2rem 0}#text-review textarea{display:block;width:100%}#answer section{margin:.5rem 0}
 @media(max-width:800px){main{grid-template-columns:1fr}#hits{max-height:30vh}}
 </style>
 <header><h1>GoodQ</h1><span>Recording library</span></header>
@@ -28,6 +29,11 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 <label id="person-label" hidden>Person appearing on screen<select id="month-person"><option value="">Anyone</option></select></label>
 <label for="query">Search promoted evidence</label><form><input id="query" type="search" placeholder="Spoken words or visible text"><button>Search</button></form>
 <button id="similar-speech" hidden>Find similar speech</button>
+<details id="ask-panel"><summary>Ask about the recordings</summary>
+<form id="ask-form"><label for="question">Question</label><input id="question" maxlength="512" required>
+<button>Find supporting moments</button></form><p id="answer-status" role="status"></p><div id="answer"></div></details>
+<details id="sequence-panel"><summary>Which appeared first?</summary></details>
+<details id="history-panel"><summary>Object history across recordings</summary></details>
 <button id="save-view" hidden>Save view</button>
 <nav id="view-links" aria-label="Saved month views" hidden><strong>Saved month views</strong><div></div></nav>
 <details id="date-panel"><summary>Filming dates</summary>
@@ -35,7 +41,10 @@ video,img{max-width:100%;width:100%;border-radius:4px}video{background:black;max
 <p id="status" role="status"></p><ol id="hits" aria-label="Evidence"></ol></section>
 <section><video id="video" controls preload="metadata" aria-label="Source recording"></video>
 <a id="document" hidden target="_blank" rel="noopener">Open source document</a>
-<p id="chosen" aria-live="polite"></p><figure hidden><figcaption>Saved source frame</figcaption><span class="picture"><img id="frame" alt="Frame used for this observation"><span hidden id="box"></span></span></figure>
+<p id="chosen" aria-live="polite"></p><p id="earlier-text" hidden></p><figure hidden><figcaption>Saved source frame</figcaption><span class="picture"><img id="frame" alt="Frame used for this observation"><span hidden id="box"></span></span></figure>
+<section id="text-review" hidden><details><summary>Review the description</summary>
+<p id="original-text"></p><label for="corrected-text">Owner correction</label><textarea id="corrected-text" rows="3"></textarea>
+<button id="correct-text" type="button">Save correction</button><output id="correction-status" role="status"></output></details></section>
 <section id="identity" hidden><h2>Reviewed identity</h2><output></output>
 <div id="identity-actions"><label for="identity-person">Person</label><select id="identity-person"></select>
 <label hidden id="identity-new">New name<input id="identity-name" maxlength="160"></label>
@@ -75,6 +84,7 @@ player.addEventListener('play',()=>{
 async function show(row,button,withinComparison=false,interval=null){
  playbackInterval=interval;
  selected=row;
+ document.dispatchEvent(new CustomEvent('evidence-selected',{detail:row}));
  refreshIdentity(row).catch(err);
  if(!withinComparison)closeComparison();
  byId('compare-voice').hidden=withinComparison||row.kind!=='voice';
@@ -83,7 +93,12 @@ async function show(row,button,withinComparison=false,interval=null){
  if(switched)record.dispatchEvent(new Event('recording-selected'));
  if(pendingMedia)pendingMedia.abort();
  for(const b of hits.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
- byId('chosen').textContent=time(row.start)+' · '+row.kind+' · '+(row.text||'Source observation');
+ const provenance=(row.source_kind||row.kind).replaceAll('_',' ');
+ const review=(row.review_state||'').replaceAll('_',' ');
+ byId('chosen').textContent=[time(row.start),provenance,review,row.text||'Source observation'].filter(Boolean).join(' · ');
+ const earlier=byId('earlier-text');
+ earlier.hidden=typeof row.original!=='string'||row.original===row.text;
+ earlier.textContent=earlier.hidden?'':'Original '+provenance+' · '+row.original;
  const target='/source?id='+encodeURIComponent(row.recording);
  const kind=record.selectedOptions[0]?.dataset.type;
  player.hidden=kind==='document'||kind==='image';
@@ -135,6 +150,7 @@ async function refreshIdentity(row){
      const r=await fetch('/review-identity',{method:'POST',headers:{'Content-Type':'application/json'},
        body:JSON.stringify({id:row.id,revision:state.revision,...change})});
      if(!r.ok)throw Error('Identity could not be saved. Check the current assignment and try again.');
+     document.dispatchEvent(new Event('history-review-changed'));
      await loadViews();
      if(monthResult)await browse(new URLSearchParams(location.search).get('month-view'));
    }catch(e){err(e)}finally{if(n===identityRequest)await refreshIdentity(row)}
@@ -201,9 +217,9 @@ async function compare(row){
          for(const b of actions)b.disabled=true;
          try{
            const r=await fetch('/review-sighting',{method:'POST',headers:{'Content-Type':'application/json'},
-             body:JSON.stringify({reference:row.id,candidate:item.id,decision})});
+             body:JSON.stringify({reference:row.id,candidate:item.id,decision,expected_texts:[row.text,item.text]})});
            if(!r.ok)throw Error('Review could not be saved.');
-           state.textContent=' · '+(await r.json()).decision;await loadSaved();
+           state.textContent=' · '+(await r.json()).decision;document.dispatchEvent(new Event('history-review-changed'));await loadSaved();
          }catch(e){err(e)}finally{for(const b of actions)b.disabled=false}
        };li.append(action);
      }
@@ -314,9 +330,9 @@ query.oninput=()=>{
 document.addEventListener('filming-review-changed',()=>{
  if(monthResult)browse(new URLSearchParams(location.search).get('month-view')).catch(err);
 });
-record.onchange=()=>{closeComparison();byId('compare').hidden=true;++serial;if(pendingMedia)pendingMedia.abort();player.pause();player.removeAttribute('src');
+record.onchange=()=>{selected=null;document.dispatchEvent(new CustomEvent('evidence-selected'));closeComparison();byId('compare').hidden=true;++serial;if(pendingMedia)pendingMedia.abort();player.pause();player.removeAttribute('src');
  player.load();player.hidden=true;byId('document').hidden=true;byId('frame').closest('figure').hidden=true;
- refreshIdentity(null);byId('chosen').textContent='';leaveView();setKind('text');query.value='';browse().catch(err)};
+ refreshIdentity(null);byId('chosen').textContent='';byId('earlier-text').hidden=true;leaveView();setKind('text');query.value='';browse().catch(err)};
 document.querySelector('form').onsubmit=e=>{e.preventDefault();leaveView();browse().catch(err)};
 get('/recordings').then(async rows=>{for(const r of rows){const opt=new Option(r.name,r.id);opt.dataset.type=r.type;record.add(opt);names.set(r.id,r.name)}
  await loadViews();
@@ -325,4 +341,5 @@ get('/recordings').then(async rows=>{for(const r of rows){const opt=new Option(r
  if(key){setKind('month');return browse(key)}
  if(rows.length)return browse();
  byId('status').textContent='No promoted recordings.'}).catch(err);
-</script><script src="/filming-dates.js"></script></html>
+</script><script src="/filming-dates.js"></script><script src="/evidence.js"></script>
+<script src="/sequence.js"></script><script src="/history.js"></script></html>

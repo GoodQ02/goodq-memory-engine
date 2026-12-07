@@ -24,18 +24,36 @@ def object_row(db, key):
     return unpack(row)
 
 
-def review(root, reference, candidate, decision):
+def reviewed_texts(db, reference):
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(sighting_reviews)")}
+    if "reference_text" not in columns:
+        return {}
+    return {row["candidate"]: (row["reference_text"], row["candidate_text"])
+            for row in db.execute("""SELECT candidate,reference_text,candidate_text FROM sighting_reviews
+                WHERE reference=? AND reference_text IS NOT NULL""", (reference,))}
+
+
+def review(root, reference, candidate, decision, *, expected_texts=None):
     if decision not in ("confirmed", "rejected", "candidate"):
         raise ValueError("decision must be confirmed, rejected or candidate")
     with closing(connect(root, True)) as db, db:
         a, b = object_row(db, reference), object_row(db, candidate)
+        texts = [a["text"], b["text"]]
+        if expected_texts is not None and expected_texts != texts:
+            raise ValueError("the selected object labels have changed")
         if a["recording"] == b["recording"] or a["original"] != b["original"]:
             raise ValueError("choose a detection of the same class in another recording")
         if decision == "candidate":
             db.execute("DELETE FROM sighting_reviews WHERE reference=? AND candidate=?", (reference, candidate))
         else:
-            db.execute("""INSERT INTO sighting_reviews VALUES(?,?,?) ON CONFLICT(reference,candidate)
-                          DO UPDATE SET decision=excluded.decision""", (reference, candidate, decision))
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(sighting_reviews)")}
+            if "reference_text" not in columns:
+                db.execute("ALTER TABLE sighting_reviews ADD COLUMN reference_text TEXT")
+                db.execute("ALTER TABLE sighting_reviews ADD COLUMN candidate_text TEXT")
+            db.execute("""INSERT INTO sighting_reviews(reference,candidate,decision,reference_text,candidate_text)
+                          VALUES(?,?,?,?,?) ON CONFLICT(reference,candidate) DO UPDATE SET decision=excluded.decision,
+                          reference_text=excluded.reference_text,candidate_text=excluded.candidate_text""",
+                       (reference, candidate, decision, *texts))
     return {"reference": reference, "candidate": candidate, "decision": decision}
 
 

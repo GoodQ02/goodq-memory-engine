@@ -15,6 +15,8 @@ from urllib.parse import urlsplit,parse_qs
 import catalog
 import sightings
 import filming_dates
+import sequence
+import history
 from staging import job_dir
 
 
@@ -49,13 +51,27 @@ def serve(root, port="0", *, review_enabled=False):
             try:
                 if path=="/":
                     return self.send(Path(__file__).with_name("reader.html").read_bytes(),"text/html; charset=utf-8")
-                if path=="/filming-dates.js":
-                    return self.send(Path(__file__).with_name("filming-dates.js").read_bytes(),"text/javascript; charset=utf-8")
-                if path=="/recordings":
+                if path in ("/filming-dates.js","/history.js","/sequence.js","/evidence.js"):
+                    return self.send(Path(__file__).with_name(path[1:]).read_bytes(),"text/javascript; charset=utf-8")
+                if path == "/sequence-scopes":
+                    value = sequence.scopes(root)
+                elif path == "/sequence":
+                    try:
+                        value = sequence.compare(root,params["a"][0],params["b"][0],
+                            params.get("recording",[None])[0],params.get("start",[None])[0],params.get("end",[None])[0])
+                    except (KeyError, ValueError):
+                        return self.send_error(400,"Invalid sequence query")
+                elif path == "/history-options":
+                    value = {**history.options(root), "can_review":review_enabled}
+                elif path == "/history-event":
+                    value = history.read_event(root,params["id"][0])
+                elif path == "/history-compare":
+                    value = history.compare(root,params["reference"][0],params["event"][0])
+                elif path=="/recordings":
                     value=[{"id":r["id"],"name":Path(r["path"]).name,"duration":r["duration"],"type":r["type"]} for r in catalog.recordings(root)]
                 elif path=="/find":
                     value=catalog.find(root,params["q"][0])
-                elif path=="/similar-speech":
+                elif path in ("/similar-speech","/ask"):
                     # A different website must not be able to launch the local model.
                     if self.headers.get("Sec-Fetch-Site") not in (None, "none", "same-origin") or (
                             self.headers.get("Origin") not in (None, "http://"+self.headers["Host"])):
@@ -66,11 +82,21 @@ def serve(root, port="0", *, review_enabled=False):
                     if not speech_worker.acquire(blocking=False):
                         return self.send_error(503, "Spoken search is busy")
                     try:
-                        value = catalog.semantic(root, query, speech_only=True, query_vector=query_vector(query))
+                        if path == "/ask":
+                            value = catalog.ask(root,query)
+                        else:
+                            value = catalog.semantic(root, query, speech_only=True,
+                                                     query_vector=query_vector(catalog.speech_focus(query)))
                     except (KeyError, OSError, subprocess.CalledProcessError):
                         return self.send_error(503, "Local spoken search unavailable")
                     finally:
                         speech_worker.release()
+                elif path == "/observation":
+                    with closing(catalog.connect(root)) as db:
+                        row = db.execute(catalog.SELECT + " WHERE e.id=?", (params["id"][0],)).fetchone()
+                        if row is None:
+                            return self.send_error(404,"Moment unavailable")
+                        value = catalog.unpack(row)
                 elif path=="/timeline":
                     value=catalog.timeline(root,params["id"][0])
                 elif path=="/identity":
@@ -120,29 +146,41 @@ def serve(root, port="0", *, review_enabled=False):
             if (not review_enabled or self.headers.get("Host") != host
                     or self.headers.get("Origin") != "http://" + host):
                 return self.send_error(403)
-            if self.path not in ("/review-sighting","/review-month","/clear-month","/save-month-view","/review-identity"):
+            if self.path not in ("/review-sighting","/review-month","/clear-month","/save-month-view","/review-identity",
+                                  "/correct-text","/history-event","/history-review"):
                 return self.send_error(404)
             if self.headers.get_content_type() != "application/json":
                 return self.send_error(415)
             try:
                 size=int(self.headers.get("Content-Length","0"))
-                if not 0 < size <= 2048:
+                limit = 32768 if self.path in ("/history-review","/history-event","/correct-text","/review-month","/clear-month","/review-sighting") else 2048
+                if not 0 < size <= limit:
                     return self.send_error(413)
                 item=json.loads(self.rfile.read(size))
-                if self.path == "/review-identity":
+                if self.path == "/correct-text":
+                    if not all(isinstance(item.get(k),str) for k in ("id","text","expected_text")):
+                        raise ValueError("Invalid correction")
+                    result = catalog.correct(root,item["id"],item["text"],expected_text=item["expected_text"])
+                elif self.path == "/history-event":
+                    if not isinstance(item["citations"],list) or not isinstance(item["label"],str) or not item["label"].strip():
+                        raise ValueError("Invalid event")
+                    result = catalog.event(root,item["label"],*item["citations"])
+                elif self.path == "/history-review":
+                    result = history.review(root,**item)
+                elif self.path == "/review-identity":
                     revision = item["revision"]
                     if type(revision) is not int:
                         raise ValueError("missing revision")
                     result = catalog.assign(root,item["id"],item.get("person"),revision=revision,
                                             new_name=item.get("name"),undo=item.get("undo") is True)
                 elif self.path == "/review-sighting":
-                    result=sightings.review(root,item["reference"],item["candidate"],item["decision"])
+                    result=sightings.review(root,item["reference"],item["candidate"],item["decision"],expected_texts=item.get("expected_texts"))
                 elif self.path == "/save-month-view":
                     result=filming_dates.save_view(root,item["query"],item.get("person"))
                 else:
                     result=filming_dates.review(root,item["recording"],item["spoken_id"],item["spoken_date"],
                                                 item["overlay_id"],item["overlay_date"],item.get("start"),item.get("end"),
-                                                remove=self.path=="/clear-month")
+                                                remove=self.path=="/clear-month",expected_texts=item.get("expected_texts"))
                 self.send(json.dumps(result).encode(),"application/json")
             except (ValueError,KeyError,TypeError):
                 self.send_error(400,"Invalid review")

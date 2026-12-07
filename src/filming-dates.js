@@ -38,7 +38,7 @@
   async function write(path, recording, spoken, overlay, bounds={}) {
     const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({recording, spoken_id:spoken.row.id, spoken_date:spoken.date,
-        overlay_id:overlay.row.id, overlay_date:overlay.date,...bounds})});
+        overlay_id:overlay.row.id, overlay_date:overlay.date,expected_texts:[spoken.row.text,overlay.row.text],...bounds})});
     if (!r.ok) throw Error('The filming date decision could not be saved.');
     document.dispatchEvent(new Event('filming-review-changed'));
     if (record.value === recording) await refresh();
@@ -53,6 +53,7 @@
     for (const d of data.decisions) {
       const item = document.createElement('section');
       item.append(element('h3', monthName(d.parts.year,d.parts.month)), element('p','Reviewed filming month · Day unresolved'));
+      if(d.source_changed)item.append(element('p','Date evidence changed after this review. Select the current sources to review again.'));
       if(d.interval)item.append(element('p',time(d.interval.start)+' – '+time(d.interval.end)));
       for (const [label,row] of [['Spoken',d.spoken],['On screen',d.on_screen]]) {
         item.append(button(label+' · '+row.date+' · '+time(row.start), () => inspect(row)));
@@ -91,7 +92,7 @@
       if(n !== generation) return;
       const left=a.current().date, right=b.current().date;
       const shared=left.slice(0,7)===right.slice(0,7);
-      const exists=data.decisions.some(d=>d.spoken.id===a.current().row.id && d.spoken.date===left &&
+      const exists=data.decisions.some(d=>!d.source_changed && d.spoken.id===a.current().row.id && d.spoken.date===left &&
         d.on_screen.id===b.current().row.id && d.on_screen.date===right);
       const validBounds = [a.current(),b.current()].every(s=>s.row.start>=start.valueAsNumber &&
         s.row.start<end.valueAsNumber && s.row.end<=end.valueAsNumber);
